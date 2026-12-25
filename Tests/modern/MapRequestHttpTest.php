@@ -71,6 +71,24 @@ final class MapRequestHttpTest extends TestCase
         self::assertSame($legend('Montréal'), $legend('MontrÃ©al'), 'a double encoding is still repaired');
     }
 
+    /** Hatching a line or a point used to crash the PHP process, so the browser got no answer at all. */
+    #[DataProvider('drawings')]
+    public function testHatchedDrawingsOfEveryKindAreDrawn(string $shape): void
+    {
+        $document = ['bbox_map' => '-20,-10,20,10', 'layers' => ['countries' => 'on']];
+        self::assertNotSame($this->png($document), $this->png($document + ['wkt' => [['title' => 'Hatched', 'data' => $shape, 'color' => '200 0 0', 'border' => 'on', 'hatch' => 'on']]]));
+    }
+
+    public static function drawings(): array
+    {
+        return [
+            'polygon' => ['POLYGON((-5 -5,5 -5,5 5,-5 5,-5 -5))'],
+            'line' => ['LINESTRING(-15 -5,15 5)'],
+            'points' => ['MULTIPOINT(-15 -5,15 5)'],
+            'line after a polygon' => ["POLYGON((-5 -5,5 -5,5 5,-5 5,-5 -5))\nLINESTRING(-15 -5,15 5)"],
+        ];
+    }
+
     /** Projecting the whole world into these two gave limits that are not numbers, and an empty map. */
     #[DataProvider('projectionsFromTheWorld')]
     public function testChoosingAProjectionFromTheWorldViewShowsAMap(string $projection): void

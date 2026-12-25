@@ -536,7 +536,8 @@ abstract class Mappr
                         }
                         $style->updateFromString('STYLE OPACITY 75 END');
 
-                        if ($hatched && !empty($color)) {
+                        // MapServer cannot hatch a line or a point: it crashes the whole process.
+                        if ($type == MS_LAYER_POLYGON && $hatched && !empty($color)) {
                             $style = new \styleObj($class);
                             $style->setSymbolByName($this->map_obj, "hatch");
                             $style->angle = 45;
