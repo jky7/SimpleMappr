@@ -1502,7 +1502,12 @@ abstract class Mappr
         $xml=new \DOMDocument();$vrt=$xml->appendChild($xml->createElement('OGRVRTDataSource'))->appendChild($xml->createElement('OGRVRTLayer'));
         $vrt->setAttribute('name','cut');
         $vrt->appendChild($xml->createElement('SrcDataSource'))->appendChild($xml->createTextNode($path));
-        $vrt->appendChild($xml->createElement('SrcLayer'))->appendChild($xml->createTextNode(pathinfo($path,PATHINFO_FILENAME)));
+        $name=pathinfo($path,PATHINFO_FILENAME);$filter=$this->shapes[$layer->name]['filter'] ?? null;
+        if ($filter) {
+            // Drop undrawn records before the cut: one hotspot outline has an unclosed ring that GEOS refuses. OGRSQL would test the region first.
+            $sql='SELECT * FROM "'.$name.'" WHERE "'.$filter['item']."\" = '".$filter['equals']."'";
+            $vrt->appendChild($xml->createElement('SrcSQL'))->appendChild($xml->createTextNode($sql))->parentNode->setAttribute('dialect','SQLITE');
+        } else { $vrt->appendChild($xml->createElement('SrcLayer'))->appendChild($xml->createTextNode($name)); }
         $vrt->appendChild($xml->createElement('SrcRegion',$region))->setAttribute('clip','true');
         $layer->setConnectionType(MS_OGR,'');
         $layer->connection=$xml->saveXML($xml->documentElement);

@@ -63,6 +63,7 @@ curl --fail http://127.0.0.1:8080/_runtime
 
 - Lambert output joins longitudes without `+over`, so the seam is at `lon_0`+180 while MapServer cuts only at ±180. `wrapLambertLayers` slits unlabelled shapefile polygon and line layers along that meridian through an OGR VRT `SrcRegion`.
 - `WrappedRasterSource` creates private per-request three-world VRTs for global WGS84 rasters and sets `lon_wrap` to the actual central meridian. It runs after the final projection and before detailed terrain. WMS uses its actual GetMap CRS; capabilities, WFS and SVG don't wrap.
+- The hotspots source has an undrawn `outer limit` record with an unclosed ring. Select drawn records with the `SQLITE` dialect (in the seam cut and in `hotspots-2016.vrt`); `OGRSQL` runs the spatial test first, and the ring then fails the whole layer.
 - Never rewrite imagery or force whole-image loading to close a seam.
 - Geographic close-ups crossing ±180° omit the non-canonical half with or without detailed relief. Compare feature-on and feature-off renders before blaming the tile cache or clipping.
 
