@@ -27,6 +27,20 @@ final class CoordinateTest extends TestCase
         self::assertTrue(Utility::onEarth((object)['x' => $actual[1], 'y' => $actual[0]]));
     }
 
+    public function testEveryListedWayToWriteAPlaceIsRead(): void
+    {
+        $cases = json_decode(file_get_contents(dirname(__DIR__).'/fixtures/coordinates.json'), true, 8, JSON_THROW_ON_ERROR);
+        self::assertGreaterThan(50, count($cases));
+        foreach ($cases as ['text' => $text, 'place' => $place]) {
+            [$latitude, $longitude] = Utility::makeCoordinates($text);
+            if ($place === null) {
+                self::assertFalse(is_numeric($latitude) && is_numeric($longitude) && Utility::onEarth((object)['x' => $longitude, 'y' => $latitude]), $text);
+                continue;
+            }
+            self::assertEqualsWithDelta($place, [(float)$latitude, (float)$longitude], 0.00000001, $text);
+        }
+    }
+
     public function testInvalidCoordinateDoesNotBecomeOrigin(): void
     {
         self::assertSame([null, null], Utility::makeCoordinates('invalid'));

@@ -91,7 +91,7 @@ class Utility
             return $default;
         }
         $value = array_values($grep_key)[0];
-        $value = Encoding::fixUTF8($value);
+        $value = self::repairText($value);
         $value = self::addSlashesExtended($value);
         if (is_string($value) && strtolower($value) == "false") {
             $value = false;
@@ -100,6 +100,22 @@ class Utility
             $value = true;
         }
         return $value;
+    }
+
+    /**
+     * Undo a double encoding, but only where that loses nothing. The repair works in Windows-1252, so it would turn
+     * Greek legends, typographic minus signs and minute marks into question marks.
+     *
+     * @param mixed $value Request value
+     *
+     * @return mixed
+     */
+    private static function repairText($value)
+    {
+        if (is_array($value)) { return array_map(self::repairText(...), $value); }
+        if (!is_string($value)) { return $value; }
+        $repaired = Encoding::fixUTF8($value);
+        return preg_match('//u', $value) && substr_count($repaired, '?') > substr_count($value, '?') ? $value : $repaired;
     }
 
     /**
@@ -234,7 +250,10 @@ class Utility
      */
     public static function makeCoordinates($point)
     {
-        $loc = preg_replace(["/[\p{Z}\s]/u", "/[^\d\s,;.\-NSEWO°ºdms′‘‛'\"″“‟]/i", "/-\s+(?=\d)/"], [" ", "", "-"], $point);
+        // A typographic minus or a lower-case hemisphere would otherwise be dropped, and the point drawn on the wrong side of the globe.
+        $point = preg_replace('/[\x{2010}-\x{2013}\x{2212}\x{FE63}\x{FF0D}]/u', '-', (string)$point);
+        $point = preg_replace_callback('/(?:^|[,;])[^\p{L},;]*\d(?:[^\p{L},;]|º)*\K[nsew](?=\s*(?:[,;]|$))/u', fn($m) => strtoupper($m[0]), (string)$point);
+        $loc = preg_replace(["/[\p{Z}\s]/u", "/[^\d\s,;.\-NSEWO°ºdms′‘‛'\"″“‟]/i", "/-\s+(?=\d)/"], [" ", "", "-"], (string)$point);
         if (preg_match("/[NSEWO]/", $loc) != 0) {
             $coord = preg_split("/[,;]/", $loc);
             if (count($coord) != 2 || trim((string)$coord[1]) === '') {
