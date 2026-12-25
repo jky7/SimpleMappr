@@ -32,6 +32,17 @@ final class MapRequestHttpTest extends TestCase
         return [$reply, $image];
     }
 
+    private function dark(\GdImage $image): int
+    {
+        $dark = 0;
+        for ($y = 1; $y < imagesy($image) - 1; $y++) {
+            for ($x = 1; $x < imagesx($image) - 1; $x++) {
+                if (array_sum(array_slice(imagecolorsforindex($image, imagecolorat($image, $x, $y)), 0, 3)) < 380) { $dark++; }
+            }
+        }
+        return $dark;
+    }
+
     private function png(array $document): string
     {
         [, $image] = $this->draw($document);
@@ -58,5 +69,21 @@ final class MapRequestHttpTest extends TestCase
         };
         self::assertNotSame($legend('??????'), $legend('Ελλάδα'));
         self::assertSame($legend('Montréal'), $legend('MontrÃ©al'), 'a double encoding is still repaired');
+    }
+
+    /** Projecting the whole world into these two gave limits that are not numbers, and an empty map. */
+    #[DataProvider('projectionsFromTheWorld')]
+    public function testChoosingAProjectionFromTheWorldViewShowsAMap(string $projection): void
+    {
+        [$reply, $image] = $this->draw(['bbox_map' => '-180,-90,180,90', 'projection_map' => 'epsg:4326', 'projection' => $projection, 'layers' => ['countries' => 'on']]);
+        $bounds = array_map(floatval(...), explode(',', $reply['rendered_bbox']));
+        self::assertCount(4, array_filter($bounds, is_finite(...)));
+        self::assertGreaterThan($bounds[0], $bounds[2]);
+        self::assertGreaterThan(200, $this->dark($image));
+    }
+
+    public static function projectionsFromTheWorld(): array
+    {
+        return ['Australia Lambert' => ['epsg:3112'], 'World Robinson' => ['epsg:54030']];
     }
 }
