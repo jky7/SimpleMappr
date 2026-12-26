@@ -6,7 +6,7 @@ use geoPHP\geoPHP;
 
 final class ImportData
 {
-    /** How the editor starts a new drawing. An imported one has no style of its own, and without a colour nothing is drawn. */
+    /** How the editors draw a new drawing. An imported one has no style of its own, and without a colour nothing is drawn. */
     private const DRAWING = ['color'=>'150 150 150', 'border'=>true];
 
     public static function parse(string $bytes, string $format = 'auto', string $encoding = 'UTF-8'): array

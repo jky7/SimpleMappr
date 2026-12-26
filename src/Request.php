@@ -138,6 +138,7 @@ class Request
         $attr->zoom_in          = Utility::loadParam('zoom_in', false);
         $attr->zoom_out         = Utility::loadParam('zoom_out', false);
         $attr->download_factor  = (int)Utility::loadParam('download_factor', 1);
+        $attr->print_width      = (float)Utility::loadParam('print_width', 0);
         $attr->file_name        = Utility::loadParam('file_name', time());
         $attr->download_token   = Utility::loadParam('download_token', md5(time()));
         setcookie("fileDownloadToken", $attr->download_token, time()+3600, "/");

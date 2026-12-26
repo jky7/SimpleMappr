@@ -129,6 +129,13 @@ class Router
             return $this->_main();
         });
 
+        // The new editor. Unlinked and noindex: only people who have the address should find it.
+        $router->get(Session::BETA, function () {
+            Header::setHeader('html');
+            header('X-Robots-Tag: noindex, nofollow');
+            return $this->_canvas();
+        });
+
         $router->get('/data-credits', function () {
             Header::setHeader('html');
             Header::cacheable(300);
@@ -270,7 +277,9 @@ class Router
             header('Referrer-Policy: no-referrer');
             $error = $_SESSION['social_login_error'] ?? null;
             unset($_SESSION['social_login_error']);
-            return $this->_twig()->render('login.html', ['login_error'=>$error]);
+            // A failed attempt comes back here without the mark, and still belongs to the editor it started in.
+            if ($error === null) { Session::startedIn($_GET['editor'] ?? ''); }
+            return $this->_twig()->render('login.html', ['login_error'=>$error, 'editor'=>Session::editor()]);
         });
         // The local owner's recovery login (OwnerLogin::path()): unlinked, noindex, and a plain 404 unless an owner is configured.
         $router->get(OwnerLogin::path(), function () {
@@ -295,7 +304,7 @@ class Router
                 $_SESSION['social_login_error'] = 'Social sign-in could not be completed. Please try again.';
                 Session::redirect(SiteUrl::path().'/login'.Session::makeLocaleParam($_SESSION['locale'] ?? 'en_US'));
             }
-            Session::redirect(SiteUrl::path().'/'.Session::makeLocaleParam($_SESSION['locale'] ?? 'en_US'));
+            Session::redirect(Session::home());
         });
         $router->post('/logout', function () { Session::destroy(); });
 
@@ -357,7 +366,7 @@ class Router
         });
 
         $router->post('/session', function () {
-            if (Session::login($_POST)) { Session::redirect(SiteUrl::path().'/'.Session::makeLocaleParam($_SESSION['locale'] ?? 'en_US')); }
+            if (Session::login($_POST)) { Session::redirect(Session::home()); }
             http_response_code(401);
             return $this->_ownerLogin('The username or password was not accepted.');
         });
@@ -418,6 +427,10 @@ class Router
                     'row_count' => $results->row_count
                 ];
                 return $this->_twig()->render("fragments/fragment.usermap.html", $config);
+            })
+            ->get('/usermap.json', function () {
+                Header::setHeader('json'); $this->_privateHeaders();
+                return json_encode($this->_klass('Controller\\Map')->summaries(), JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
             })
             ->post('/usermap/import', function () {
                 $raw = $_POST['settings'] ?? file_get_contents('php://input');
@@ -560,15 +573,10 @@ class Router
         }
 
         if (MAPPR_PERSISTENCE) { Session::updateActivity(); } else { Session::selectLocale(); }
-        $shapes_file = file_get_contents(Mappr::getShapefileConfigPath());
-        $shapes = Yaml::parse($shapes_file)['environments'][ENVIRONMENT];
-        unset($shapes['layers']['base'], $shapes['layers']['stateprovinces_polygon']);
 
-        $config = [
+        $config = $this->_mapLayers() + [
             'og_url' => MAPPR_URL,
             'og_logo' => MAPPR_URL . '/public/images/logo_og.png',
-            'layers' => array_combine(array_keys($shapes['layers']), array_column($shapes['layers'], 'name')),
-            'labels' => array_combine(array_keys($shapes['labels']), array_column($shapes['labels'], 'name')),
             'projections' => AcceptedProjections::$projections,
             'marker_sizes' => AcceptedMarkers::sizes(),
             'marker_shapes' => AcceptedMarkers::$shapes,
@@ -576,6 +584,59 @@ class Router
             'num_textarea' => MAXNUMTEXTAREA
         ];
         return $this->_twig(true)->render("main.html", $config);
+    }
+
+    /**
+     * The layers and labels a visitor can switch on, limited to the datasets this server has.
+     *
+     * @return array
+     */
+    private function _mapLayers()
+    {
+        $shapes = Yaml::parse(file_get_contents(Mappr::getShapefileConfigPath()))['environments'][ENVIRONMENT];
+        unset($shapes['layers']['base'], $shapes['layers']['stateprovinces_polygon']);
+        return [
+            'layers' => array_combine(array_keys($shapes['layers']), array_column($shapes['layers'], 'name')),
+            'labels' => array_combine(array_keys($shapes['labels']), array_column($shapes['labels'], 'name'))
+        ];
+    }
+
+    /**
+     * The canvas editor: the same map document and the same renderer as the classic editor.
+     *
+     * @return string
+     */
+    private function _canvas()
+    {
+        if (MAPPR_PERSISTENCE) { Session::updateActivity(); }
+        $locale = Session::selectLocale();
+        $user = Session::currentUser();
+        $available = $this->_mapLayers();
+        $projections = [];
+        foreach (AcceptedProjections::$projections as $key => $projection) {
+            $projections[] = ['key' => $key, 'name' => $projection['name'], 'proj' => $projection['proj'], 'extent' => $projection['extent'] ?? null];
+        }
+        $config = [
+            'base' => SiteUrl::path(),
+            'user' => $user ? ($user->displayname ?: $user->username) : null,
+            'administrator' => $user !== null && User::checkPermission('administrator'),
+            'loginEnabled' => Session::configured(),
+            'locale' => $locale['locale'],
+            'language' => $locale['canonical'],
+            'locales' => array_map(fn($choice) => ['locale' => $choice['locale'], 'native' => $choice['native']], array_values(Session::$accepted_locales)),
+            'maxLayers' => MAXNUMTEXTAREA,
+            'layers' => (object)$available['layers'],
+            'labels' => (object)$available['labels'],
+            'projections' => $projections,
+            'ecology' => isset($available['layers']['ecoregions']) || isset($available['layers']['conservation']),
+        ] + Assets::editorConfig();
+        return $this->_twig()->render('canvas.html', [
+            'og_url' => MAPPR_URL,
+            'og_logo' => MAPPR_URL . '/public/images/logo_og.png',
+            'canvas_stylesheet' => Assets::url('canvas-css'),
+            'canvas_script' => Assets::url('canvas'),
+            'canvas_config' => json_encode($config, Assets::IN_HTML)
+        ]);
     }
 
     /**

@@ -46,6 +46,8 @@ final class Session
         'fr_FR' => ['canonical'=>'fr','locale'=>'fr_FR','hreflang'=>'fr-fr','native'=>'Français','code'=>'fr_FR.UTF-8'],
     ];
     public static $domain = 'messages';
+    /** Where the new editor is. Nothing on the site links here. */
+    public const BETA = '/beta';
 
     public static function setSession(): void
     {
@@ -141,10 +143,10 @@ final class Session
 
     private static function establish(object $user, string $method, string $fingerprint): void
     {
-        $locale = $_SESSION['locale'] ?? 'en_US';
+        $kept = array_intersect_key($_SESSION, ['locale' => 1, 'beta' => 1]);
         session_regenerate_id(true);
-        $_SESSION = [
-            'locale' => $locale,
+        $_SESSION = $kept + [
+            'locale' => 'en_US',
             'uid' => (int)$user->uid,
             'authentication_method' => $method,
             'credential_fingerprint' => $fingerprint,
@@ -156,10 +158,28 @@ final class Session
     public static function destroy(): void
     {
         self::requireCsrf();
-        $locale = $_SESSION['locale'] ?? 'en_US';
-        $_SESSION = ['locale'=>$locale, 'csrf'=>bin2hex(random_bytes(32))];
+        self::startedIn($_POST['editor'] ?? '');
+        $home = self::home();
+        $_SESSION = ['locale'=>$_SESSION['locale'] ?? 'en_US', 'csrf'=>bin2hex(random_bytes(32))];
         session_regenerate_id(true);
-        self::redirect(SiteUrl::path().'/'.self::makeLocaleParam($locale));
+        self::redirect($home);
+    }
+
+    /** The new editor marks its own sign-in and sign-out. Anything without the mark leads to the classic editor, also after a visit to the new one. */
+    public static function startedIn(mixed $editor): void
+    {
+        unset($_SESSION['beta']);
+        if ($editor === 'beta') { $_SESSION['beta'] = true; }
+    }
+
+    public static function editor(): string { return empty($_SESSION['beta']) ? '/' : self::BETA; }
+
+    /** The way back from signing in or out. It is used once. */
+    public static function home(): string
+    {
+        $editor = self::editor();
+        unset($_SESSION['beta']);
+        return SiteUrl::path().$editor.self::makeLocaleParam($_SESSION['locale'] ?? 'en_US');
     }
 
     public static function updateActivity(): void { self::selectLocale(); self::currentUser(); }

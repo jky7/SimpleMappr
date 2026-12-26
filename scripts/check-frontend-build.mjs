@@ -10,7 +10,7 @@ for(const asset of Object.values(before.assets)){
  assert.equal(bytes.length,asset.bytes);
 }
 execFileSync(process.execPath,['scripts/build-frontend.mjs']);assert.deepEqual(manifest(),before);
-for(const [filename,key,extra]of [['public/javascript/simplemappr.js','editor','\nwindow.simplemapprBuildIdentity = 1;\n'],['public/stylesheets/raw/editor-responsive.css','editor-css','\nbody{--simplemappr-build-identity:1}\n']]){
+for(const [filename,key,extra]of [['public/javascript/simplemappr.js','editor','\nwindow.simplemapprBuildIdentity = 1;\n'],['public/stylesheets/raw/editor-responsive.css','editor-css','\nbody{--simplemappr-build-identity:1}\n'],['canvas/src/main.tsx','canvas','\n(window as any).simplemapprBuildIdentity = 1;\n'],['canvas/src/canvas.css','canvas-css','\nbody{--simplemappr-build-identity:1}\n']]){
  const original=await readFile(filename);
  try{await writeFile(filename,Buffer.concat([original,Buffer.from(extra)]));execFileSync(process.execPath,['scripts/build-frontend.mjs']);assert.notEqual(manifest().assets[key].file,before.assets[key].file);}
  finally{await writeFile(filename,original);}

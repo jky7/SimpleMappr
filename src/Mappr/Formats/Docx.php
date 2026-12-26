@@ -106,6 +106,9 @@ class Docx extends Mappr
 
         // Width is measured as 'dxa', which is 1/20 of a point
         $scale = ($files['image']['size'][0]*20 > $width) ? $files['image']['size'][0]*20/$width : 1;
+        // The canvas editor asks for a printed width in millimetres. A figure still never runs past the margins.
+        $printed = $this->request->print_width ?? 0;
+        if ($printed > 0) { $scale = $files['image']['size'][0]*20/min($width, $printed/25.4*1440); }
 
         foreach ($files as $type => $values) {
             if ($type == 'image') {

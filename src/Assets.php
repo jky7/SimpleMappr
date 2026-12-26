@@ -55,16 +55,29 @@ final class Assets
         $this->administrator = $user !== null && User::isAdministrator((new User)->show($user->uid));
     }
 
-    /** The shared stylesheet for every standalone page, without the administrator lookup the editor needs. */
-    public static function pageStylesheet(): string
+    /** The address of one built file, without the administrator lookup the classic editor needs. */
+    public static function url(string $name): string
     {
         $filename = dirname(__DIR__).'/public/build/manifest.json';
         $manifest = is_file($filename) ? json_decode(file_get_contents($filename), true, 32, JSON_THROW_ON_ERROR) : [];
-        $file = $manifest['assets']['pages-css']['file'] ?? null;
-        if (!is_string($file) || !preg_match('/^[a-z-]+\.[a-f0-9]{12}\.css$/D', $file) || !is_file(dirname(__DIR__).'/public/build/'.$file)) {
+        $file = $manifest['assets'][$name]['file'] ?? null;
+        if (!is_string($file) || !preg_match('/^[a-z-]+\.[a-f0-9]{12}\.(?:js|css)$/D', $file) || !is_file(dirname(__DIR__).'/public/build/'.$file)) {
             throw new \RuntimeException('The frontend asset manifest is incomplete. Rebuild the Docker image.');
         }
-        return '<link rel="stylesheet" href="'.SiteUrl::path().'/public/build/'.$file.'">';
+        return SiteUrl::path().'/public/build/'.$file;
+    }
+
+    /** The shared stylesheet for every standalone page. */
+    public static function pageStylesheet(): string { return '<link rel="stylesheet" href="'.self::url('pages-css').'">'; }
+
+    /** JSON that stays inert inside a script element. */
+    public const IN_HTML = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_THROW_ON_ERROR;
+
+    /** What both editors need to talk to the server, and the scope that keeps one account's browser copy from another's. */
+    public static function editorConfig(): array
+    {
+        $user = Session::currentUser();
+        return ['baseUrl'=>MAPPR_URL, 'csrfToken'=>Session::csrfToken(), 'storageScope'=>$user ? hash('sha256', 'owner:'.$user->uid) : 'guest', 'migrateLegacyStorage'=>$user !== null];
     }
 
     private function asset(string $name): string
@@ -86,7 +99,7 @@ final class Assets
     {
         $names = $this->administrator ? ['jquery','jquery-ui','editor','admin'] : ['jquery','jquery-ui','editor'];
         $scripts = implode("\n", array_map(fn($name) => '<script src="'.$this->asset($name).'"></script>', $names));
-        $config = json_encode(['baseUrl'=>MAPPR_URL, 'active'=>Session::currentUser() ? 'true' : 'false', 'maxTextareaCount'=>MAXNUMTEXTAREA, 'csrfToken'=>Session::csrfToken(), 'storageScope'=>Session::currentUser() ? hash('sha256', 'owner:'.Session::currentUser()->uid) : 'guest', 'migrateLegacyStorage'=>Session::currentUser() !== null], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_THROW_ON_ERROR);
+        $config = json_encode(self::editorConfig() + ['active'=>Session::currentUser() ? 'true' : 'false', 'maxTextareaCount'=>MAXNUMTEXTAREA], self::IN_HTML);
         $scripts .= '<script>jQuery.ajaxSetup({beforeSend:function(xhr,options){if(!options.crossDomain){xhr.setRequestHeader("X-CSRF-Token",'.$config.'.csrfToken);}}});SimpleMappr.init('.$config.');';
         if ($this->administrator) { $scripts .= 'SimpleMapprAdmin.init();'; }
         return $scripts.'</script>';
