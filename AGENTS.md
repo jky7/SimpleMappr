@@ -34,7 +34,7 @@ curl --fail http://127.0.0.1:8080/_runtime
 - `Tests/fixtures/manifest.json` is the only `minimal-vector-v1` inventory and holds every member hash. Keep the physical and nested cultural paths compatible with `config/shapefiles.yml.sample`.
 - `assets-init` is the only writer of `map-data`; the app mounts it read-only. Missing optional datasets must stay explicit, never silently absent.
 - `AssetInstaller` streams ZIP members (or one bounded raw file), verifies hashes and publishes atomically. Raw-file manifests need identical source and component hashes and byte counts.
-- Never modify installed imagery or checksummed DBFs. Use VRTs instead: `hyp-greyscale.vrt`, `blue-marble.vrt`, `hotspots-2016.vrt`, and an OGR SQL view for WFS `mappr_id`.
+- Never modify installed imagery or checksummed DBFs. Use VRTs instead: `hyp-greyscale.vrt`, `blue-marble.vrt`, `hotspots-2016.vrt`, and an OGR SQL view for WFS `mappr_id`. `RasterOverviews` builds external averaged `.tif.ovr` sidecars for installed relief GeoTIFFs in `assets-init` (`scripts/bootstrap-assets`) without touching the source `.tif` files.
 - Recreate the managed `assets-init` service when switching profiles; a one-off install doesn't update the provenance that backup checks.
 - `DatasetCredits` owns license notices and `/data-credits`. Ecological credits are mandatory and scaled, independent of legend and watermark. `GeometryExport` contains only user geometry.
 - Layer keys `relief`, `reliefalt`, `reliefgrey` and `reliefgreyalt` are stable. Blue Marble is retired: `SavedMapDocument` drops `blueMarble` on load. Its manifest and rendering helpers, including the Landsat detail path, remain only for provenance.
@@ -47,7 +47,7 @@ curl --fail http://127.0.0.1:8080/_runtime
 - Native polygon opacity goes through the MapScript style parser. Assigning an unknown SWIG property silently does nothing.
 - `RenderedImage` writes GDAL TIFF through an owned temp file because `getBytes()` doesn't support that driver.
 - MapServer selects the first output format of a name. `_loadOutputFormats` removes the built-in one first, or our options are silently ignored.
-- Raster layers skip the vector-only connection and encoding setup.
+- Raster layers skip the vector-only connection and encoding setup and use `RESAMPLE=BILINEAR` so zoomed-out relief draws smoothly from its `.tif.ovr` overviews.
 - `moveLayerUp` changes drawing order, not `layerObj->index`.
 
 ### Detailed relief
