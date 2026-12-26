@@ -1574,3 +1574,19 @@ msgstr "relief (gris alt)"
 
 msgid "Natural Earth greyscale relief with darker water."
 msgstr "Relief en niveaux de gris Natural Earth avec des eaux plus sombres."
+
+#: views/about.html
+msgid "December 26, 2026"
+msgstr "26 décembre 2026"
+
+msgid "Improvements: Smoother shaded relief when zoomed out, and closer-matched grey and colour terrain tones at close zoom (switching at a 200 km scale bar)."
+msgstr "Améliorations : Relief ombré plus lisse en vue éloignée et tons de terrain gris et couleur mieux harmonisés en vue rapprochée (bascule à une échelle de 200 km)."
+
+msgid "Improvements: Faster Lambert projection maps, upgraded MapServer (8.6.7), and lower memory use on large downloads."
+msgstr "Améliorations : Cartes en projection de Lambert plus rapides, mise à niveau vers MapServer 8.6.7 et consommation mémoire réduite pour les grands téléchargements."
+
+msgid "Improvements: Gentler mouse-wheel zoom, finer line widths (down to 0.5), a new primary greyscale relief layer, and refreshed site icons. Blue Marble has been retired."
+msgstr "Améliorations : Zoom à la molette plus doux, épaisseurs de trait plus fines (jusqu'à 0,5), nouvelle couche de relief principal en niveaux de gris et icônes du site actualisées. Blue Marble a été retiré."
+
+msgid "Bug fixes: Exact country and multi-part region shading, Unicode characters and lowercase hemispheres in coordinates and legends, full views in Australia Lambert and World Robinson, biodiversity hotspots in Lambert maps, and visible default styles for imported drawings."
+msgstr "Corrections : Coloration exacte des pays et régions en plusieurs parties, caractères Unicode et hémisphères en minuscules dans les coordonnées et légendes, vues complètes pour Lambert Australie et Robinson mondial, points chauds de biodiversité dans les cartes Lambert et styles par défaut visibles pour les dessins importés."
