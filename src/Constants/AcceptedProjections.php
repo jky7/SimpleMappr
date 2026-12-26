@@ -79,6 +79,7 @@ final class AcceptedProjections
             'name' => 'Africa Lambert',
             'proj' => '+proj=lcc +lat_1=20 +lat_2=-23 +lat_0=0 +lon_0=25 +x_0=0 +y_0=0 +ellps=WGS84 +datum=WGS84 +units=m +no_defs'],
         'epsg:3112'   => [
+            'extent' => [105, -50, 165, 0],
             'name' => 'Australia Lambert',
             'proj' => '+proj=lcc +lat_1=-18 +lat_2=-36 +lat_0=0 +lon_0=134 +x_0=0 +y_0=0 +ellps=GRS80 +towgs84=0,0,0,0,0,0,0 +units=m +no_defs'],
         'epsg:102017' => [
@@ -90,6 +91,7 @@ final class AcceptedProjections
             'name' => 'South Pole Azimuthal',
             'proj' => '+proj=laea +lat_0=-90 +lon_0=0 +x_0=0 +y_0=0 +ellps=WGS84 +datum=WGS84 +units=m +over +no_defs'],
         'epsg:54030' => [
+            'extent' => [-180, -89.9, 180, 89.9],
             'name' => 'World Robinson',
             'proj' => '+proj=robin +lon_0=0 +x_0=0 +y_0=0 +ellps=WGS84 +datum=WGS84 +units=m +over +no_defs'],
         'epsg:3395' => [

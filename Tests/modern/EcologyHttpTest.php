@@ -37,6 +37,20 @@ final class EcologyHttpTest extends TestCase
         }
     }
 
+    public function testAnUnclosedUndrawnOutlineDoesNotStopHotspots(): void
+    {
+        $plain=['width'=>600,'height'=>300,'bbox_map'=>'-180,-90,180,90','projection_map'=>'epsg:4326','layers'=>['countries'=>'on'],'options'=>['legend'=>0,'scalebar'=>0]];
+        foreach (['esri:102009'=>-126,'esri:102015'=>-60,'esri:102014'=>10,'esri:102012'=>105,'esri:102024'=>25,'epsg:3112'=>134] as $projection=>$origin) {
+            $request=['projection'=>$projection,'origin'=>$origin]+$plain;
+            [$status,$body]=$this->request('/application.json',['layers'=>['countries'=>'on','conservation'=>'on']]+$request);
+            self::assertSame(200,$status,$projection.' '.substr($body,0,300));
+        }
+        foreach (['-20,-60,40,60'=>11,'10,-20,60,40'=>6] as $box=>$expected) {
+            [$status,$body]=$this->request('/wfs?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature&TYPENAMES=conservation&COUNT=1000&BBOX='.$box);
+            self::assertSame(200,$status,substr($body,0,300));self::assertCount($expected,simplexml_load_string($body)->xpath('//*[local-name()="member"]'));
+        }
+    }
+
     public function testHotspotSqlBoundaryAndLicenseSurviveClientFiltersAndPropertySelection(): void
     {
         $filter='<fes:Filter xmlns:fes="http://www.opengis.net/fes/2.0"><fes:PropertyIsEqualTo><fes:ValueReference>Type</fes:ValueReference><fes:Literal>outer limit</fes:Literal></fes:PropertyIsEqualTo></fes:Filter>';

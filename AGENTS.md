@@ -63,6 +63,7 @@ curl --fail http://127.0.0.1:8080/_runtime
 
 - Lambert output joins longitudes without `+over`, so the seam is at `lon_0`+180 while MapServer cuts only at ±180. `wrapLambertLayers` slits unlabelled shapefile polygon and line layers along that meridian through an OGR VRT `SrcRegion`.
 - `WrappedRasterSource` creates private per-request three-world VRTs for global WGS84 rasters and sets `lon_wrap` to the actual central meridian. It runs after the final projection and before detailed terrain. WMS uses its actual GetMap CRS; capabilities, WFS and SVG don't wrap.
+- The hotspots source has an undrawn `outer limit` record with an unclosed ring. Select drawn records with the `SQLITE` dialect (in the seam cut and in `hotspots-2016.vrt`); `OGRSQL` runs the spatial test first, and the ring then fails the whole layer.
 - Never rewrite imagery or force whole-image loading to close a seam.
 - Geographic close-ups crossing ±180° omit the non-canonical half with or without detailed relief. Compare feature-on and feature-off renders before blaming the tile cache or clipping.
 
@@ -71,6 +72,7 @@ curl --fail http://127.0.0.1:8080/_runtime
 - The original map document is the canonical request. Keep `bbox_map`, `projection_map` and `origin_map` together. Responses include `rendered_origin`, which the browser echoes into `origin_map`. Projection changes need explicit extent transformation. Never mutate the shared projection registry per request.
 - Sub-path deployments: `SIMPLEMAPPR_URL` has a path behind a prefix-stripping proxy. Links, assets, redirects and `MAPPR_MAPS_URL` use `SiteUrl::path()` / `{{ base }}`; browser requests use `baseUrl`. Never hardcode a root-relative URL. Run the modern HTTP tests with `SIMPLEMAPPR_URL` unset.
 - Guest defaults: `config/defaults.php`; overrides: ignored `config/conf.php`.
+- Region names go through `PlaceNames`. An exact name wins (Sudan is not South Sudan). A country's name shades all its map units in the same `SUBREGION` (Iraq with Kurdistan, France without French Guiana); a unit's own name shades only that unit. A name nobody has exactly falls back to matching by its ending (Korea). `RegionNamesTest` checks that every country the app offers is found.
 - Errors are logged; binary responses stay clean. The 11 GeoPHP deprecations must never reach a response body.
 - Every standalone page extends `views/base.html` with the `.page`/`.card` structure and no inline layout (`TemplateTest` enforces this). Tab fragments are XHR-only; a direct visit gets a 303 to `/?locale=…#tabs=NAME`, and the hash restore takes names because positions shift by role.
 - The modern suite is PHPUnit 13. Don't delete the archived suites, and never claim a modern pass covers persistence.

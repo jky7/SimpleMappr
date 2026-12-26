@@ -40,6 +40,15 @@ final class ImportDataTest extends TestCase
         }
     }
 
+    public function testImportedDrawingsGetTheStyleOfANewDrawing(): void
+    {
+        $feature = '{"type":"Feature","properties":{"title":"Range"},"geometry":{"type":"Polygon","coordinates":[[[-70,63],[-70,48],[-106,48],[-70,63]]]}}';
+        foreach ([$feature, 'POLYGON((-70 63,-70 48,-106 48,-70 63))', file_get_contents(ROOT.'/Tests/files/kml2.kml')] as $text) {
+            $drawing = ImportData::parse($text)['wkt'][0];
+            self::assertSame(['150 150 150', true], [$drawing['color'], $drawing['border']]);
+        }
+    }
+
     public function testMalformedInputsFailAtTheImportBoundary(): void
     {
         foreach (["bad\0data", "bad\xfftext", '"missing closing quote,12,34', '<!DOCTYPE root [<!ENTITY x SYSTEM "file:///etc/passwd">]><root>&x;</root>', '{bad json'] as $text) {
