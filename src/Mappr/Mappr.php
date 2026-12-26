@@ -1366,7 +1366,11 @@ abstract class Mappr
                 $layer->metadata->set("gml_geometries", "geometry");
                 $layer->type = $this->shapes[$name]['type'];
                 $layer->status = MS_ON;
-                if ($layer->type !== MS_LAYER_RASTER) { $layer->setConnectionType(MS_SHAPEFILE, ''); }
+                if ($layer->type === MS_LAYER_RASTER) {
+                    $layer->addProcessing('RESAMPLE=BILINEAR');
+                    // Pooled single-source VRTs change GDAL's overview resampling after the first draw.
+                    if (str_ends_with(strtolower($data), '.vrt')) { $layer->addProcessing('CLOSE_CONNECTION=ALWAYS'); }
+                } else { $layer->setConnectionType(MS_SHAPEFILE, ''); }
                 $layer->data = $this->shapes[$name]['path'];
                 $layer->setProjection(self::getProjection($this->default_projection));
                 $layer->template = "template.html";

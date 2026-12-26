@@ -50,6 +50,7 @@ SIMPLEMAPPR_ASSET_CACHE="$PWD/.asset-cache" \
 Put both variables in `.env` so later starts, backups and checks use them too. If you pass them only on the command line, pass them on every command.
 
 - `fetch-assets` downloads only pinned HTTPS sources, checks every size and hash, and refuses (rather than replaces) a corrupt cached file.
+- For relief profiles (`gray-relief-v1`, `full-map-v1`), `assets-init` builds external averaged overview sidecars (`.tif.ovr`, ~250 MiB total on `full-map-v1`) alongside the installed relief GeoTIFFs so zoomed-out maps render smoothly without modifying the source files.
 - The app never downloads map data at startup. It refuses to start if the selected data is missing or corrupt.
 - Switching profiles leaves other profiles' files in place. Recreate the `assets-init` service with the new profile before your next backup, or the backup will refuse.
 - Upgrading an older greyscale-only install: fetch again first, because both relief profiles now also need the HYP archive.
