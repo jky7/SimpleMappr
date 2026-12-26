@@ -107,6 +107,9 @@ abstract class Mappr
 
     private ?\SimpleMappr\DetailedRelief $detailedRelief = null;
     private ?\SimpleMappr\WrappedRasterSource $wrappedRasterSource = null;
+
+    /** @var \SimpleMappr\PlaceNames[] */
+    private array $placeNames = [];
     protected bool $detailedReliefUsed = false;
     protected bool $detailedReliefDegraded = false;
     protected ?int $detailedReliefZoom = null;
@@ -598,7 +601,7 @@ abstract class Mappr
                     foreach ($rows as $row) {
                         $regions = preg_split("/[,;]+/", $row); //split by a comma, semicolon
                         foreach ($regions as $region) {
-                            if ($region) {
+                            if (trim($region) !== '') {
                                 $pos = strpos($region, '[');
                                 if ($pos !== false) {
                                     $baselayer = false;
@@ -609,59 +612,87 @@ abstract class Mappr
                                         $statekey[] = "'[code_hasc]' ~* '\.".$state."$'";
                                     }
                                     $qry['stateprovince'][] = "'[adm0_a3]' = '".trim($split[0])."' && (".implode(" || ", $statekey).")";
-                                    $qry['country'][] = "'[iso_a3]' = '".trim($split[0])."'";
                                 } else {
-                                    $region = addslashes(trim($region));
-                                    $qry['stateprovince'][] = "'[name]' ~* '".$region."$'";
-                                    $qry['country'][] = "'[NAME]' ~* '".$region."$' || '[NAME_LONG]' ~* '".$region."$' || '[GEOUNIT]' ~* '".$region."$' || '[FORMAL_EN]' ~* '".$region."$'";
+                                    $qry['named'][] = trim($region);
                                 }
                             }
                         }
                     }
 
-                    $layer = new \layerObj($this->map_obj);
-                    $layer->name = "query_layer_".$j;
+                    $queries = $baselayer ? [] : ['stateprovinces_polygon' => $qry['stateprovince']];
+                    foreach ($qry['named'] ?? [] as $place) {
+                        [$source, $filter] = $this->_placeFilter($place, $baselayer);
+                        $queries[$source][] = $filter;
+                    }
 
-                    if ($baselayer) {
-                        $layer->data = $this->shapes['countries']['path'];
+                    $titled = false;
+                    foreach ($queries as $source => $query) {
+                        $layer = new \layerObj($this->map_obj);
+                        $layer->name = "query_layer_".$j;
+                        $layer->data = $this->shapes[$source]['path'];
                         $layer->type = MS_LAYER_POLYGON;
-                    } else {
-                        $layer->data = $this->shapes['stateprovinces_polygon']['path'];
-                        $layer->type = $this->shapes['stateprovinces_polygon']['type'];
-                    }
+                        $layer->template = "template.html";
+                        $layer->setProjection(self::getProjection($this->default_projection));
+                        $layer->setFilter("(".implode(" || ", $query).")");
 
-                    $layer->template = "template.html";
-                    $layer->setProjection(self::getProjection($this->default_projection));
+                        $class = new \classObj($layer);
+                        if (!$titled) {
+                            $class->name = trim(stripslashes($title));
+                            $titled = true;
+                        }
 
-                    $query = ($baselayer) ? $qry['country'] : $qry['stateprovince'];
-
-                    $layer->setFilter("(".implode(" || ", $query).")");
-
-                    $class = new \classObj($layer);
-                    $class->name = trim(stripslashes($title));
-
-                    $style = new \styleObj($class);
-                    if (!empty($color)) {
-                        $style->color->setRGB($color[0], $color[1], $color[2]);
-                    }
-                    if ($border) {
-                        $style->outlinecolor->setRGB(0, 0, 0);
-                        $style->width = $this->_determineWidth();
-                    }
-                    $style->updateFromString('STYLE OPACITY 75 END');
-
-                    if ($hatched && !empty($color)) {
                         $style = new \styleObj($class);
-                        $style->setSymbolByName($this->map_obj, "hatch");
-                        $style->angle = 45;
-                        $style->size = 5;
-                        $style->color->setRGB(max(0, $color[0]-100), max(0, $color[1]-100), max(0, $color[2]-100));
-                    }
+                        if (!empty($color)) {
+                            $style->color->setRGB($color[0], $color[1], $color[2]);
+                        }
+                        if ($border) {
+                            $style->outlinecolor->setRGB(0, 0, 0);
+                            $style->width = $this->_determineWidth();
+                        }
+                        $style->updateFromString('STYLE OPACITY 75 END');
 
-                    $layer->status = MS_ON;
+                        if ($hatched && !empty($color)) {
+                            $style = new \styleObj($class);
+                            $style->setSymbolByName($this->map_obj, "hatch");
+                            $style->angle = 45;
+                            $style->size = 5;
+                            $style->color->setRGB(max(0, $color[0]-100), max(0, $color[1]-100), max(0, $color[2]-100));
+                        }
+
+                        $layer->status = MS_ON;
+                    }
                 }
             }
         }
+    }
+
+    /**
+     * Make the filter that selects a place by name. Beside state codes a name means a state first, then a country.
+     * A name nobody has exactly, such as Korea, matches by its ending.
+     *
+     * @param string $place     The name as typed
+     * @param bool   $countries Whether the list holds only names, without state codes
+     *
+     * @return array The dataset to look in and the filter
+     */
+    private function _placeFilter($place, $countries)
+    {
+        $datasets = [
+            'stateprovinces_polygon' => ['adm1_code', ['name']],
+            'countries' => ['GU_A3', ['NAME', 'NAME_LONG', 'GEOUNIT', 'FORMAL_EN'], 'ADMIN', 'SUBREGION'],
+        ];
+        if ($countries) {
+            unset($datasets['stateprovinces_polygon']);
+        }
+        foreach ($datasets as $source => $fields) {
+            $this->placeNames[$source] ??= new \SimpleMappr\PlaceNames($this->shapes[$source]['path'], ...$fields);
+            $exact = $this->placeNames[$source]->exact($place);
+            if ($exact) {
+                return [$source, implode(" || ", array_map(static fn($unit) => "'[".$fields[0]."]' = '".$unit."'", $exact))];
+            }
+        }
+        $source = array_key_first($datasets);
+        return [$source, implode(" || ", array_map(static fn($field) => "'[".$field."]' ~* '".addslashes($place)."$'", $datasets[$source][1]))];
     }
 
     /**
