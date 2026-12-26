@@ -112,6 +112,7 @@ The defaults suit a 2 vCPU / 4 GB host:
 
 - Apache: 12 workers, each recycled after 200 requests, KeepAlive off (`docker/apache-tuning.conf`; changing it needs a rebuild).
 - Memory: app 2500 MB, MariaDB 768 MB with a 256 MB buffer pool. Override in `.env` with `SIMPLEMAPPR_APP_MEMORY`, `SIMPLEMAPPR_DB_MEMORY` and `SIMPLEMAPPR_DB_BUFFER_POOL`.
+- GDAL: 64 MB of raster cache per worker (`GDAL_CACHEMAX` in the `Dockerfile`). Its default of 5% of host memory let large relief downloads outgrow the app's limit.
 
 A measured test peaked at 8 workers of up to ~240 MB each. Enable compression at the proxy (Caddy: `encode zstd gzip`). A small swap file is a safety net, not a replacement for these limits.
 
@@ -120,6 +121,7 @@ A measured test peaked at 8 workers of up to ~240 MB each. Enable compression at
 - Content-hashed assets under `/public/build/` are cached for a year; images under `/public/images/` for a day.
 - Guests may reuse `/about` and `/data-credits` for five minutes. Signed-in pages are never cached.
 - Map previews are cached for 24 hours in the disposable `render-cache` volume (256 MiB). Responses carry `X-Render-Cache: hit|miss`. Set `SIMPLEMAPPR_RENDER_CACHE=0` to turn it off. Downloads are never cached, and the cache is not backed up.
+- Map layers cut for Lambert projections are kept in the disposable `seam-cache` volume (1 GiB), which is not backed up. The first ecoregions map at a new Lambert centre takes about 10 seconds; later ones are quick.
 
 ## Detailed relief
 

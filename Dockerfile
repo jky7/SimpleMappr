@@ -13,10 +13,11 @@ COPY Tests/fixtures/editor-map-response.json Tests/fixtures/coordinates.json Tes
 COPY views/main.html views/help.html views/
 RUN npm run check:types && npm run build && npm test && npm run check:build
 
-FROM debian:trixie-slim@sha256:62bd423aeee912639ca8ee681c2b762cb3e25137e0a92b20be455898a9f034ad
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 
-ARG DEBIAN_SNAPSHOT=20261021T134156Z
-RUN printf 'deb [check-valid-until=no] http://snapshot.debian.org/archive/debian/%s/ trixie main\ndeb [check-valid-until=no] http://snapshot.debian.org/archive/debian-security/%s/ trixie-security main\n' "$DEBIAN_SNAPSHOT" "$DEBIAN_SNAPSHOT" > /etc/apt/sources.list \
+ARG DEBIAN_SNAPSHOT=20261226T083119Z
+# Only MapServer comes from backports: trixie's own 8.4 has open CVEs and no upstream support.
+RUN printf 'deb [check-valid-until=no] http://snapshot.debian.org/archive/debian/%s/ trixie main\ndeb [check-valid-until=no] http://snapshot.debian.org/archive/debian-security/%s/ trixie-security main\ndeb [check-valid-until=no] http://snapshot.debian.org/archive/debian/%s/ trixie-backports main\n' "$DEBIAN_SNAPSHOT" "$DEBIAN_SNAPSHOT" "$DEBIAN_SNAPSHOT" > /etc/apt/sources.list \
     && rm /etc/apt/sources.list.d/debian.sources \
     && apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates \
@@ -24,10 +25,12 @@ RUN printf 'deb [check-valid-until=no] http://snapshot.debian.org/archive/debian
     && rm -rf /var/lib/apt/lists/* \
     && apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-        apache2 libapache2-mod-php8.4 php8.4-cli php-mapscript-ng \
+        apache2 libapache2-mod-php8.4 php8.4-cli \
+        php-mapscript-ng/trixie-backports libmapserver2t64/trixie-backports \
         php8.4-gd php8.4-mysql php8.4-curl php8.4-mbstring php8.4-xml php8.4-zip \
         gdal-bin gettext ca-certificates fonts-dejavu-core fonts-inter curl composer \
     && php -r 'if (PHP_VERSION_ID < 80427) { fwrite(STDERR, "PHP 8.4.27 or newer is required for CVE-2026-109618 and CVE-2026-109619.\n"); exit(1); }' \
+    && php -r 'if (msGetVersionInt() < 80607) { fwrite(STDERR, "MapServer 8.6.7 or newer is required; older releases have open CVEs.\n"); exit(1); }' \
     && dpkg-query -W -f='${Package}\t${Version}\n' > /usr/local/share/simplemappr-packages.tsv \
     && rm -rf /var/lib/apt/lists/* \
     && a2dismod mpm_event \
@@ -42,10 +45,13 @@ COPY docker/apache.conf /etc/apache2/sites-available/000-default.conf
 COPY docker/apache-tuning.conf /etc/apache2/conf-enabled/zz-tuning.conf
 COPY docker/php.ini /etc/php/8.4/mods-available/simplemappr.ini
 RUN phpenmod simplemappr \
-    && mkdir -p /var/lib/simplemappr/checks /var/cache/simplemappr-relief /var/cache/simplemappr-render public/tmp public/uploads \
+    && mkdir -p /var/lib/simplemappr/checks /var/cache/simplemappr-relief /var/cache/simplemappr-render /var/cache/simplemappr-seam public/tmp public/uploads \
     && chown -R www-data:www-data public/tmp public/uploads \
-    && chown -R www-data:www-data /var/lib/simplemappr /var/cache/simplemappr-relief /var/cache/simplemappr-render \
+    && chown -R www-data:www-data /var/lib/simplemappr /var/cache/simplemappr-relief /var/cache/simplemappr-render /var/cache/simplemappr-seam \
     && chmod +x scripts/* docker/entrypoint
+
+# Megabytes per process. GDAL's default is 5% of host memory in every Apache worker, which outgrew the container limit.
+ENV GDAL_CACHEMAX=64
 
 EXPOSE 80
 ENTRYPOINT ["/srv/simplemappr/docker/entrypoint"]

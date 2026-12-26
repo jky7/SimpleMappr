@@ -204,6 +204,12 @@ class BundleBoundaryTest(unittest.TestCase):
         _, active = self.restore_fixture({'SIMPLEMAPPR_DETAILED_RELIEF': '1'})
         self.assertEqual(active['SIMPLEMAPPR_DETAILED_RELIEF'], '1')
 
+    def test_render_cache_switch_is_accepted_and_preserved(self):
+        with self.assertRaises(bundle.OperationError):
+            bundle.parse_env(ENV + b'\nSIMPLEMAPPR_RENDER_CACHE=off\n')
+        _, active = self.restore_fixture({'SIMPLEMAPPR_RENDER_CACHE': '0'})
+        self.assertEqual(active['SIMPLEMAPPR_RENDER_CACHE'], '0')
+
     def test_owner_login_path_is_validated_preserved_and_checked_against_runtime(self):
         values = bundle.parse_env(bundle.replace_values(ENV, {'SIMPLEMAPPR_OWNER_LOGIN_PATH': '/owner-4f9c2a1b'}))
         self.assertEqual(values['SIMPLEMAPPR_OWNER_LOGIN_PATH'], '/owner-4f9c2a1b')

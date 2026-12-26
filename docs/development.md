@@ -28,7 +28,7 @@ Optional profiles are listed in `config/asset-profiles/index.json`. After changi
 
 ## Runtime image
 
-The Dockerfile pins the Debian base by digest and uses Debian snapshot `20261021T134156Z`, which provides PHP 8.4.27+ and the matching `php-mapscript-ng`. List installed packages with:
+The Dockerfile pins the Debian base by digest and uses Debian snapshot `20261226T083119Z`, which provides PHP 8.4.27+. MapServer 8.6.7+ and the matching `php-mapscript-ng` come from the same snapshot's `trixie-backports`; the build fails on anything older. List installed packages with:
 
 ```sh
 docker compose exec app cat /usr/local/share/simplemappr-packages.tsv
@@ -75,6 +75,14 @@ Adoption checks known columns, JSON settings, duplicate rows and orphaned owners
 ## Render cache
 
 `RenderCache` keys on the whole request (excluding the clock and the random download token), plus the data profile, relief flag, public URL, and the size and mtime of source, config and dataset files. A deploy or dataset change therefore starts a fresh cache. Each hit goes through `TemporaryImage`, so owner and guest privacy is unchanged. Detailed-relief renders that fell back to the overview are not stored.
+
+## Lambert seam cuts
+
+A Lambert map needs its line and polygon layers cut along the meridian opposite its centre. `SeamCutStore` keeps each cut as a shapefile in the `seam-cache` volume, keyed on the dataset file, the seam and the installed package versions, so a package update cuts again.
+
+- The first map of a layer at a new centre builds the cut (under a second for most layers, about 10 seconds for ecoregions). Later maps reuse it.
+- One build runs at a time. A map that finds the store busy, full, unwritable or failing cuts while drawing instead, with the same pixels.
+- The store holds 1 GiB and drops the least recently used cuts first, except those a map is drawing. A cut that can't be stored is retried after an hour.
 
 ## Detailed relief internals
 

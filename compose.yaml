@@ -72,6 +72,7 @@ services:
       - map-data:/srv/simplemappr/mapserver/maps:ro
       - relief-cache:/var/cache/simplemappr-relief
       - render-cache:/var/cache/simplemappr-render
+      - seam-cache:/var/cache/simplemappr-seam
       - runtime-output:/var/lib/simplemappr
       - app-tmp:/srv/simplemappr/public/tmp
       - app-uploads:/srv/simplemappr/public/uploads
@@ -88,6 +89,7 @@ services:
 volumes:
   relief-cache:
   render-cache:
+  seam-cache:
   asset-cache:
   map-data:
   runtime-output:
