@@ -22,7 +22,7 @@ docker compose exec app scripts/bootstrap-assets --check
 docker compose run --rm assets-init
 ```
 
-`Tests/fixtures/manifest.json` defines `minimal-vector-v1`: five Natural Earth datasets with archive and member SHA256 hashes. Installing them needs no network. Only `assets-init` writes the `map-data` volume, and the app mounts it read-only. Re-running verifies files without rewriting them, and a missing or corrupt file fails with its name. For relief profiles, `assets-init` also builds external averaged GeoTIFF overview sidecars (`.tif.ovr`, levels 2–32) alongside the installed relief rasters without modifying the source `.tif` files, and `scripts/bootstrap-assets --check` verifies them.
+`Tests/fixtures/manifest.json` defines `minimal-vector-v1`: five Natural Earth datasets with archive and member SHA256 hashes. Installing them needs no network. Only `assets-init` writes the `map-data` volume, and the app mounts it read-only. Re-running verifies files without rewriting them, and a missing or corrupt file fails with its name. `assets-init` also builds external `.qix` spatial index sidecars for installed shapefiles and, for relief profiles, external averaged GeoTIFF overview sidecars (`.tif.ovr`, levels 2–32) alongside the installed relief rasters without modifying the source files; `scripts/bootstrap-assets --check` verifies both.
 
 Optional profiles are listed in `config/asset-profiles/index.json`. After changing the ecoregion source, check the generated style with `scripts/generate-ecoregion-style --check`.
 
@@ -87,7 +87,7 @@ A Lambert map needs its line and polygon layers cut along the meridian opposite 
 ## Detailed relief internals
 
 - Tiles come from fixed NASA GIBS ASTER endpoints: greyscale JPEGs plus colour-index PNGs (`index-` cache names) whose palette must match `config/aster-gdem-color-index.json`.
-- Limits: at most 256 tiles per map, 4 concurrent fetches, source level 12 at most, and a 15-second deadline covering DNS, transfer and cache locks.
+- Limits: at most 256 tiles per map, 16 concurrent HTTP/2 fetches, source level 12 at most, and a 15-second deadline covering DNS, transfer and cache locks. Network fetches run outside the cache lock; validated tiles publish in batches under a brief lock with one eviction pass per batch. Warm cache hits skip spawning the fetch helper.
 - Grey relief applies the lookup curve `0:50,32:50,128:132,144:150,192:225,255:239`. Colour relief maps palette indices to `DetailedRelief::TINTS`, then blends the grey mosaic over it (soft-light 85%, multiply 25%) and draws Natural Earth lakes and rivers on top.
 - Calibration fixtures: the 177 km Alps view checks the Po plain median.
 

@@ -16,6 +16,8 @@ final class DetailedRelief
     public const WATER = [10,10,51];
     // Elevation tints (metres => RGB) for the colour relief, close to Natural Earth's cross-blended hypsometric tints.
     public const TINTS = [[0,[132,174,163]],[300,[154,194,179]],[700,[177,207,196]],[1200,[229,225,213]],[1800,[214,200,184]],[2400,[198,178,159]],[3000,[226,222,215]],[4000,[246,246,246]]];
+    // Solid-colour blank 256x256 JPEG/PNG tiles compress well below 4 KiB (real NASA GIBS max: 1,654 B JPEG, 934 B PNG).
+    private const BLANK_MAX_BYTES = 4096;
     private ?string $directory = null;
     private static ?array $colorIndex = null;
 
@@ -126,6 +128,40 @@ final class DetailedRelief
         $sources=array_values(array_unique($sources));
         foreach ($sources as $source) { if (!isset(self::SOURCES[$source])) { throw new \InvalidArgumentException('Unknown relief tile source.'); } }
         $deadline=hrtime(true)/1e9+15;
+        $required=[];
+        foreach ($sources as $source) {
+            foreach (self::tileNames($plan,$source) as $name) { $required[$name]=true; }
+        }
+        $required=array_keys($required);
+        $this->directory=sys_get_temp_dir().'/simplemappr-relief-'.bin2hex(random_bytes(16));
+        if (!mkdir($this->directory,0700)) { throw new \RuntimeException('Detailed relief storage is unavailable.',503); }
+        $warm=is_dir(self::CACHE) && !is_link(self::CACHE);
+        if ($warm) {
+            foreach ($required as $name) {
+                if (!ReliefTileCache::cachedTile(self::CACHE.'/'.$name,$name)) { $warm=false;break; }
+            }
+        }
+        // Only spawn the killable network helper when at least one tile is missing from cache.
+        if (!$warm) { $this->fetchIntoCache($plan,$sources,$deadline); }
+        if (!$this->copyCachedTiles($required,$deadline)) {
+            if (!$warm) { throw new \RuntimeException('Detailed relief cache changed. Please retry.',503); }
+            $this->fetchIntoCache($plan,$sources,$deadline);
+            if (!$this->copyCachedTiles($required,$deadline)) { throw new \RuntimeException('Detailed relief cache changed. Please retry.',503); }
+        }
+        $paths=[];
+        foreach ($sources as $source) {
+            $vrt=$source==='index'?self::tintMosaic($plan,$this->directory,$deadline):self::mosaic($plan,$this->directory,$deadline,$source);
+            $paths[$source]=null;
+            if ($vrt===null) { continue; }
+            $path=$this->directory.'/'.$source.'.vrt';
+            if (file_put_contents($path,$vrt)===false) { throw new \RuntimeException('Detailed relief storage is unavailable.',503); }
+            $paths[$source]=$path;
+        }
+        return $paths;
+    }
+
+    private function fetchIntoCache(array $plan,array $sources,float $deadline): void
+    {
         $process=proc_open([PHP_BINDIR.'/php',ROOT.'/scripts/cache-detailed-relief'],[['pipe','r'],['pipe','w'],['file','/dev/null','a']],$pipes);
         if (!is_resource($process)) { throw new \RuntimeException('Detailed relief is temporarily unavailable.',503); }
         fwrite($pipes[0],json_encode(['plan'=>$plan,'sources'=>$sources],JSON_THROW_ON_ERROR));fclose($pipes[0]);stream_set_blocking($pipes[1],false);
@@ -140,33 +176,32 @@ final class DetailedRelief
             $result.=stream_get_contents($pipes[1]);
             if (trim($result)!=='ready') { throw new \RuntimeException('Detailed relief is temporarily unavailable. Please retry.',503); }
         } finally { proc_terminate($process,9);fclose($pipes[1]);proc_close($process); }
-        $this->directory=sys_get_temp_dir().'/simplemappr-relief-'.bin2hex(random_bytes(16));
-        if (!mkdir($this->directory,0700)) { throw new \RuntimeException('Detailed relief storage is unavailable.',503); }
-        $lock=fopen(self::CACHE.'/.lock','r');
-        if (!$lock) { throw new \RuntimeException('Detailed relief cache is unavailable.',503); }
+    }
+
+    private function copyCachedTiles(array $names,float $deadline): bool
+    {
+        $lockPath=self::CACHE.'/.lock';
+        $lock=@fopen($lockPath,'r');
+        if (!$lock) {
+            $lock=@fopen($lockPath,'c');
+            if (!$lock) { return false; }
+            $owner=@fileowner(self::CACHE);
+            if (is_int($owner)) { @chown($lockPath,$owner); }
+        }
         try {
             while (!flock($lock,LOCK_SH|LOCK_NB)) {
                 if (hrtime(true)/1e9>=$deadline) { throw new \RuntimeException('Detailed relief cache is busy. Please retry.',503); }
                 usleep(10000);
             }
-            foreach ($sources as $source) {
-                foreach (array_unique(self::tileNames($plan,$source)) as $name) {
-                    $path=self::CACHE.'/'.$name;
-                    if (hrtime(true)/1e9>=$deadline) { throw new \RuntimeException('Detailed relief timed out. Please retry.',503); }
-                    if (!is_file($path) || is_link($path) || filesize($path)>ReliefTileCache::MAX_BYTES || !copy($path,$this->directory.'/'.$name)) { throw new \RuntimeException('Detailed relief cache changed. Please retry.',503); }
-                }
+            foreach ($names as $name) {
+                $path=self::CACHE.'/'.$name;
+                clearstatcache(true,$path);
+                if (hrtime(true)/1e9>=$deadline) { throw new \RuntimeException('Detailed relief timed out. Please retry.',503); }
+                $size=@filesize($path);
+                if (!is_file($path) || is_link($path) || !is_int($size) || $size<=0 || $size>ReliefTileCache::MAX_BYTES || !copy($path,$this->directory.'/'.$name)) { return false; }
             }
+            return true;
         } finally { flock($lock,LOCK_UN);fclose($lock); }
-        $paths=[];
-        foreach ($sources as $source) {
-            $vrt=$source==='index'?self::tintMosaic($plan,$this->directory,$deadline):self::mosaic($plan,$this->directory,$deadline,$source);
-            $paths[$source]=null;
-            if ($vrt===null) { continue; }
-            $path=$this->directory.'/'.$source.'.vrt';
-            if (file_put_contents($path,$vrt)===false) { throw new \RuntimeException('Detailed relief storage is unavailable.',503); }
-            $paths[$source]=$path;
-        }
-        return $paths;
     }
 
     /** RGBA mosaic of JPEG tiles. Grey relief is opaque; Landsat's black no-data pixels become transparent. */
@@ -198,6 +233,8 @@ final class DetailedRelief
     /** A JPEG tile whose every pixel is the source's blank colour (grey relief's flat sea, Landsat's black). */
     public static function emptyTile(string $path,int $blank=0x585858): bool
     {
+        if (!is_file($path)) { throw new \RuntimeException('Detailed relief cache contains an invalid tile.',503); }
+        if (filesize($path)>self::BLANK_MAX_BYTES) { return false; }
         $image=@imagecreatefromjpeg($path);
         if (!$image) { throw new \RuntimeException('Detailed relief cache contains an invalid tile.',503); }
         try {
@@ -235,6 +272,8 @@ final class DetailedRelief
     /** An index tile with no land: every pixel is palette index 0. */
     public static function emptyIndexTile(string $path): bool
     {
+        if (!is_file($path)) { throw new \RuntimeException('Detailed relief cache contains an invalid tile.',503); }
+        if (filesize($path)>self::BLANK_MAX_BYTES) { return false; }
         $image=@imagecreatefrompng($path);
         if (!$image || imageistruecolor($image)) { throw new \RuntimeException('Detailed relief cache contains an invalid tile.',503); }
         try {

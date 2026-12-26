@@ -3,6 +3,8 @@ namespace SimpleMappr;
 
 final class WrappedRasterSource
 {
+    /** @var array<string, string> */
+    private static array $baseVrtCache = [];
     private ?string $directory=null;
     private array $sources=[];
 
@@ -18,9 +20,15 @@ final class WrappedRasterSource
             if (!mkdir($this->directory,0700)) { throw new \RuntimeException('Map background storage is unavailable.',503); }
         }
         $path=$this->directory.'/'.$key.'.vrt';
-        $this->translate($source,$path);
+        $cacheKey=$source.'|'.(int)@filemtime($source).'|'.(int)@filesize($source);
+        if (!isset(self::$baseVrtCache[$cacheKey])) {
+            $this->translate($source,$path);
+            $raw=file_get_contents($path);
+            if ($raw===false) { throw new \RuntimeException('Map background metadata is unavailable.',503); }
+            self::$baseVrtCache[$cacheKey]=$raw;
+        }
         $xml=new \DOMDocument();
-        if (!$xml->loadXML(file_get_contents($path),LIBXML_NONET) || $xml->doctype!==null) { throw new \RuntimeException('Map background metadata is invalid.',503); }
+        if (!$xml->loadXML(self::$baseVrtCache[$cacheKey],LIBXML_NONET) || $xml->doctype!==null) { throw new \RuntimeException('Map background metadata is invalid.',503); }
         $root=$xml->documentElement;$xpath=new \DOMXPath($xml);
         $width=(int)$root->getAttribute('rasterXSize');$height=(int)$root->getAttribute('rasterYSize');
         $transform=$xpath->query('/VRTDataset/GeoTransform')->item(0);

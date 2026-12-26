@@ -96,6 +96,7 @@ environments:
                 class:
                     sld: '%%ROOT%%/config/ecoregions-2017.sld'
                     item: ECO_ID
+                    color_item: COLOR
             relief:
                 name: 'relief'
                 path: '%%ROOT%%/mapserver/maps/HYP_HR_SR_OB_DR/HYP_HR_SR_OB_DR.tif'
@@ -328,6 +329,7 @@ environments:
                 class:
                     sld: '%%ROOT%%/config/ecoregions-2017.sld'
                     item: ECO_ID
+                    color_item: COLOR
             relief:
                 name: 'relief'
                 path: '%%ROOT%%/mapserver/maps/HYP_HR_SR_OB_DR/HYP_HR_SR_OB_DR.tif'
@@ -560,6 +562,7 @@ environments:
                 class:
                     sld: '%%ROOT%%/config/ecoregions-2017.sld'
                     item: ECO_ID
+                    color_item: COLOR
             relief:
                 name: 'relief'
                 path: '%%ROOT%%/mapserver/maps/HYP_HR_SR_OB_DR/HYP_HR_SR_OB_DR.tif'

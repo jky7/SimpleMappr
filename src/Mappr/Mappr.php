@@ -224,6 +224,9 @@ abstract class Mappr
         return AcceptedProjections::$projections[$projection]['proj'];
     }
 
+    /** @var array<string, array> */
+    private static array $shapefileConfigCache = [];
+
     /**
      * Get shapefile config
      *
@@ -232,8 +235,12 @@ abstract class Mappr
     public static function getShapefileConfig()
     {
         $file = self::getShapefileConfigPath();
+        $key = $file.'|'.(int)@filemtime($file).'|'.(int)@filesize($file).'|'.ENVIRONMENT;
+        if (isset(self::$shapefileConfigCache[$key])) {
+            return self::$shapefileConfigCache[$key];
+        }
         $config_file = file_get_contents($file);
-        return self::_tokenizeShapefileConfig(Yaml::parse($config_file));
+        return self::$shapefileConfigCache[$key] = self::_tokenizeShapefileConfig(Yaml::parse($config_file));
     }
 
     public static function getShapefileConfigPath()
@@ -1368,6 +1375,7 @@ abstract class Mappr
                 $layer->status = MS_ON;
                 if ($layer->type === MS_LAYER_RASTER) {
                     $layer->addProcessing('RESAMPLE=BILINEAR');
+                    $layer->addProcessing('OVERSAMPLE_RATIO=1.2');
                     // Pooled single-source VRTs change GDAL's overview resampling after the first draw.
                     if (str_ends_with(strtolower($data), '.vrt')) { $layer->addProcessing('CLOSE_CONNECTION=ALWAYS'); }
                 } else { $layer->setConnectionType(MS_SHAPEFILE, ''); }
@@ -1392,9 +1400,14 @@ abstract class Mappr
                 }
 
                 if (isset($this->shapes[$name]['class'])) {
-                    $classitem = $this->shapes[$name]['class']['item'];
-                    $layer->classitem = $classitem;
-                    $this->_setSLDClasses($layer, $this->shapes[$name]['class']['sld'], $classitem);
+                    $colorItem = $this->shapes[$name]['class']['color_item'] ?? null;
+                    if (is_string($colorItem) && preg_match('/^[A-Za-z0-9_]+$/D', $colorItem)) {
+                        $layer->updateFromString('LAYER CLASS STYLE COLOR ['.$colorItem.'] OUTLINECOLOR 30 30 30 END END END');
+                    } else {
+                        $classitem = $this->shapes[$name]['class']['item'];
+                        $layer->classitem = $classitem;
+                        $this->_setSLDClasses($layer, $this->shapes[$name]['class']['sld'], $classitem);
+                    }
                     $this->_legend_required = true;
                 }
 
@@ -1623,14 +1636,29 @@ abstract class Mappr
         $mask=new \layerObj($this->map_obj);$mask->name='internal_detailed_relief_land';$mask->type=MS_LAYER_POLYGON;$mask->status=MS_OFF;
         $mask->setProjection('EPSG:4326');$mask->metadata->set('ows_enable_request','!*');
         $maskClass=new \classObj($mask);$maskStyle=new \styleObj($maskClass);$maskStyle->color->setRGB(255,255,255);
-        $land=new \shapefileObj($this->shapes['base']['path'],-1);$waters=[];
-        foreach (\SimpleMappr\DetailedRelief::geographicClips($plan) as [$west,$south,$east,$north]) {
-            $clip=\shapeObj::fromWKT("POLYGON(($west $south,$east $south,$east $north,$west $north,$west $south))");$water=$clip;
-            for ($index=0;$index<$land->numshapes;$index++) {
-                $shape=$land->getShape($index)->intersection($clip);
-                if ($shape!==null && $shape->numlines>0) { $mask->addFeature($shape);$water=$water?->difference($shape); }
+        $waters=[];
+        $targetProjection=$projection ?? $this->map_obj->getProjection();
+        $resolvedProjection=AcceptedProjections::$projections[strtolower($targetProjection)]['proj'] ?? $targetProjection;
+        $needsLandClip=$imagery || !preg_match('/^(?:EPSG:(?:4326|3857|3395)|.*\+proj=(?:longlat|merc)(?:\s|$))/i',$resolvedProjection);
+        if (!$needsLandClip) {
+            // Cylindrical and geographic projections clip the land shapefile natively in C without GEOS overhead.
+            $mask->setConnectionType(MS_SHAPEFILE,'');
+            $mask->data=$this->shapes['base']['path'];
+        } else {
+            $land=new \shapefileObj($this->shapes['base']['path'],-1);
+            foreach (\SimpleMappr\DetailedRelief::geographicClips($plan) as [$west,$south,$east,$north]) {
+                $clip=\shapeObj::fromWKT("POLYGON(($west $south,$east $south,$east $north,$west $north,$west $south))");$water=$imagery?$clip:null;
+                for ($index=0;$index<$land->numshapes;$index++) {
+                    $candidate=$land->getShape($index);$box=$candidate->bounds;
+                    if ($box->maxx<$west || $box->minx>$east || $box->maxy<$south || $box->miny>$north) { continue; }
+                    $shape=$candidate->intersection($clip);
+                    if ($shape!==null && $shape->numlines>0) {
+                        $mask->addFeature($shape);
+                        if ($imagery) { $water=$water?->difference($shape); }
+                    }
+                }
+                if ($imagery && $water!==null && $water->numlines>0) { $waters[]=$water; }
             }
-            if ($water!==null && $water->numlines>0) { $waters[]=$water; }
         }
         foreach (array_intersect(['reliefgrey','reliefgreyalt'],$bases) as $base) {
             if ($paths['grey']===null) { continue; }
