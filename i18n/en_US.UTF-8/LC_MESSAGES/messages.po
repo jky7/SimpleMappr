@@ -1280,3 +1280,19 @@ msgstr ""
 
 msgid "Natural Earth greyscale relief with darker water."
 msgstr ""
+
+#: views/about.html
+msgid "December 26, 2026"
+msgstr ""
+
+msgid "Improvements: Smoother shaded relief when zoomed out, and closer-matched grey and colour terrain tones at close zoom (switching at a 200 km scale bar)."
+msgstr ""
+
+msgid "Improvements: Faster Lambert projection maps, upgraded MapServer (8.6.7), and lower memory use on large downloads."
+msgstr ""
+
+msgid "Improvements: Gentler mouse-wheel zoom, finer line widths (down to 0.5), a new primary greyscale relief layer, and refreshed site icons. Blue Marble has been retired."
+msgstr ""
+
+msgid "Bug fixes: Exact country and multi-part region shading, Unicode characters and lowercase hemispheres in coordinates and legends, full views in Australia Lambert and World Robinson, biodiversity hotspots in Lambert maps, and visible default styles for imported drawings."
+msgstr ""
