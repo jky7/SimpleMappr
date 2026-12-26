@@ -61,7 +61,7 @@ final class AcceptedOutputs
         "imagemode" => MS_IMAGEMODE_RGB,
         "mimetype" => "image/png",
         "extension" => "png",
-        "formatoptions" => ["INTERLACE=OFF", "COMPRESSION=9"]
+        "formatoptions" => ["INTERLACE=OFF", "COMPRESSION=3"]
       ],
       'pnga' => [
         "name" => "pnga",

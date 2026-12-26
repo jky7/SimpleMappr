@@ -40,6 +40,17 @@ final class RenderCacheTest extends TestCase
         unlink($source);
     }
 
+    /** "0" is falsy in PHP, so the documented way to turn the cache off used to leave it on. */
+    public function testZeroTurnsTheCacheOff(): void
+    {
+        if (!RenderCache::enabled()) { self::markTestSkipped('The render cache is already off.'); }
+        $previous = getenv('SIMPLEMAPPR_RENDER_CACHE');
+        try {
+            putenv('SIMPLEMAPPR_RENDER_CACHE=0');
+            self::assertFalse(RenderCache::enabled());
+        } finally { putenv($previous === false ? 'SIMPLEMAPPR_RENDER_CACHE' : 'SIMPLEMAPPR_RENDER_CACHE='.$previous); }
+    }
+
     public function testMissingOrTamperedEntriesAreMisses(): void
     {
         self::assertNull(RenderCache::fetch(str_repeat('a', 64)));

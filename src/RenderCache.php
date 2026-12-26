@@ -16,7 +16,7 @@ final class RenderCache
 
     public static function enabled(): bool
     {
-        return (getenv('SIMPLEMAPPR_RENDER_CACHE') ?: '1') !== '0' && is_dir(self::DIRECTORY) && is_writable(self::DIRECTORY);
+        return getenv('SIMPLEMAPPR_RENDER_CACHE') !== '0' && is_dir(self::DIRECTORY) && is_writable(self::DIRECTORY);
     }
 
     /** Null when the request is not a JSON preview render or cannot be keyed. */

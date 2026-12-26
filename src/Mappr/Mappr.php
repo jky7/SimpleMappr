@@ -107,6 +107,7 @@ abstract class Mappr
 
     private ?\SimpleMappr\DetailedRelief $detailedRelief = null;
     private ?\SimpleMappr\WrappedRasterSource $wrappedRasterSource = null;
+    private ?\SimpleMappr\SeamCutStore $seamCuts = null;
 
     /** @var \SimpleMappr\PlaceNames[] */
     private array $placeNames = [];
@@ -877,6 +878,8 @@ abstract class Mappr
     private function _loadOutputFormats()
     {
         foreach (AcceptedOutputs::$outputs as $output) {
+            // MapServer selects the first format of a name, so its built-in "png" would hide ours and its options.
+            $this->map_obj->removeOutputFormat($output["name"]);
             $format = new \outputFormatObj($output["driver"], $output["name"]);
             foreach ($output as $key => $value) {
                 if ($key != "formatoptions") {
@@ -1540,8 +1543,12 @@ abstract class Mappr
             $vrt->appendChild($xml->createElement('SrcSQL'))->appendChild($xml->createTextNode($sql))->parentNode->setAttribute('dialect','SQLITE');
         } else { $vrt->appendChild($xml->createElement('SrcLayer'))->appendChild($xml->createTextNode($name)); }
         $vrt->appendChild($xml->createElement('SrcRegion',$region))->setAttribute('clip','true');
+        $connection=$xml->saveXML($xml->documentElement);
+        $this->seamCuts ??= new \SimpleMappr\SeamCutStore();
+        $stored=$this->seamCuts->path($path,$connection);
+        if ($stored!==null) { $layer->data=$stored;return; }
         $layer->setConnectionType(MS_OGR,'');
-        $layer->connection=$xml->saveXML($xml->documentElement);
+        $layer->connection=$connection;
         $layer->data='cut';
     }
 

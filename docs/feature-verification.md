@@ -14,6 +14,7 @@ Which check covers each feature. Commands are in [development.md](development.md
 | WMS 1.1.1/1.3.0 and WFS 1.0.0/1.1.0/2.0.0 | Modern HTTP OGC tests, including axis order, XML bounds, zero count and maximum features |
 | Extended Natural Earth layers, colour relief, Blue Marble retirement | Checksummed profiles; `Tests/browser/profiles.mjs` individual/combined/reloaded controls, selected with `SIMPLEMAPPR_TEST_PROFILE`; separate optional release lane |
 | Covered global backgrounds skipped without changing selections or visible pixels | `Tests/modern/CoveredBackgroundTest.php`; full-map previews/downloads, detailed terrain, WMS client/group order and capabilities; transparent overlays retained |
+| Lambert seam cuts: stored and live cuts draw identical pixels, eviction, fallback | `Tests/modern/SeamCutStoreTest.php`, `LongitudeWrapTest.php` |
 | Citation create/edit/delete, unsafe URL recovery, text display and RSS | Citation modern suite; administrator browser contract; actual owner UI acceptance |
 | Database recovery, original JSON/share/citation bytes, new sessions, owner rotation | `scripts/check-backup-restore`; operator review of the isolated restored instance |
 | Keyboard, 375px layout, WCAG 2 A/AA and 2.1 A/AA | Pinned Chromium/Firefox keyboard and Axe contract; manual UI review |

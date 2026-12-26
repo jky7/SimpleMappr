@@ -14,7 +14,7 @@ docker compose exec app scripts/bootstrap-assets --check
 curl --fail http://127.0.0.1:8080/_runtime
 ```
 
-- Debian Apache prefork, mod_php 8.4, PHP CLI 8.4 and `php-mapscript-ng` come from one dated snapshot. Never install MapScript built for another PHP ABI. Update the base digest and snapshot together and keep `/usr/local/share/simplemappr-packages.tsv` in the image.
+- Debian Apache prefork, mod_php 8.4, PHP CLI 8.4 and `php-mapscript-ng` come from one dated snapshot. MapServer alone comes from its `trixie-backports`, because trixie's 8.4 has open CVEs; Debian's security team doesn't cover backports, so check for a newer MapServer at every update. Never install MapScript built for another PHP ABI. Update the base digest and snapshot together and keep `/usr/local/share/simplemappr-packages.tsv` in the image.
 - Load map text with `msLoadMapFromString($text, $basePath, null)`; `new mapObj($filename)` loads a file.
 - `scripts/check-runtime` and `/_runtime` must not load Composer or application classes.
 - Apache serves only the restricted front controller root, `/_runtime` and allowlisted `/_checks/` files. Never publish the checkout root.
@@ -46,6 +46,7 @@ curl --fail http://127.0.0.1:8080/_runtime
 - Inter is the only font: editor via `public/stylesheets/raw/fonts.css`, maps via `mapserver/fonts/fonts.list` (alias `inter`). Never add Arial or Verdana. Fonts change pixels, so rerun the render tests.
 - Native polygon opacity goes through the MapScript style parser. Assigning an unknown SWIG property silently does nothing.
 - `RenderedImage` writes GDAL TIFF through an owned temp file because `getBytes()` doesn't support that driver.
+- MapServer selects the first output format of a name. `_loadOutputFormats` removes the built-in one first, or our options are silently ignored.
 - Raster layers skip the vector-only connection and encoding setup.
 - `moveLayerUp` changes drawing order, not `layerObj->index`.
 
@@ -61,7 +62,8 @@ curl --fail http://127.0.0.1:8080/_runtime
 
 ### Lambert seams
 
-- Lambert output joins longitudes without `+over`, so the seam is at `lon_0`+180 while MapServer cuts only at ±180. `wrapLambertLayers` slits unlabelled shapefile polygon and line layers along that meridian through an OGR VRT `SrcRegion`.
+- Lambert output joins longitudes without `+over`, so the seam is at `lon_0`+180 while MapServer cuts only at ±180. `wrapLambertLayers` slits unlabelled shapefile polygon and line layers along that meridian through an OGR VRT `SrcRegion`. Don't cut only the shapes that cross the seam: the cut also reorders the points of the others, which changes pixels.
+- `SeamCutStore` is the only writer of the disposable `seam-cache` volume. It stores the result of that same VRT, so stored and live cuts draw identical pixels. Keep every attribute: region layers filter on them. It returns null (cut while drawing) instead of failing a render.
 - `WrappedRasterSource` creates private per-request three-world VRTs for global WGS84 rasters and sets `lon_wrap` to the actual central meridian. It runs after the final projection and before detailed terrain. WMS uses its actual GetMap CRS; capabilities, WFS and SVG don't wrap.
 - The hotspots source has an undrawn `outer limit` record with an unclosed ring. Select drawn records with the `SQLITE` dialect (in the seam cut and in `hotspots-2016.vrt`); `OGRSQL` runs the spatial test first, and the ring then fails the whole layer.
 - Never rewrite imagery or force whole-image loading to close a seam.
