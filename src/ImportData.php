@@ -6,6 +6,9 @@ use geoPHP\geoPHP;
 
 final class ImportData
 {
+    /** How the editor starts a new drawing. An imported one has no style of its own, and without a colour nothing is drawn. */
+    private const DRAWING = ['color'=>'150 150 150', 'border'=>true];
+
     public static function parse(string $bytes, string $format = 'auto', string $encoding = 'UTF-8'): array
     {
         if (strlen($bytes) > RemoteImport::MAX_BYTES || $bytes === '') { throw new \InvalidArgumentException('Import a nonempty file no larger than 5 MiB.'); }
@@ -94,7 +97,7 @@ final class ImportData
             foreach ($geometry->getComponents() as $part) { self::geometry($result, $part, $title); }
         } else {
             $key = array_search($title, array_column($result['wkt'], 'title'), true);
-            if ($key === false) { if (count($result['coords']) + count($result['wkt']) >= MAXNUMTEXTAREA) { throw new \InvalidArgumentException('The import has too many data groups.'); } $key = count($result['wkt']); $result['wkt'][$key] = ['title'=>$title,'data'=>'']; }
+            if ($key === false) { if (count($result['coords']) + count($result['wkt']) >= MAXNUMTEXTAREA) { throw new \InvalidArgumentException('The import has too many data groups.'); } $key = count($result['wkt']); $result['wkt'][$key] = ['title'=>$title,'data'=>''] + self::DRAWING; }
             $result['wkt'][$key]['data'] .= ($result['wkt'][$key]['data'] === '' ? '' : "\n").$geometry->out('wkt');
         }
         if (count($result['coords']) + count($result['wkt']) > MAXNUMTEXTAREA) { throw new \InvalidArgumentException('The import has too many data groups.'); }

@@ -2,7 +2,7 @@
 
 ## Imports
 
-`POST /import` accepts one multipart `file` and returns editor groups as JSON. The response contains `coords`, `wkt`, `regions`, and `bad_drawings`. A settings document adds `document`. Invalid geometry rows appear in `bad_drawings`; valid rows remain usable. A rejected feature never adds part of its geometry to the accepted groups.
+`POST /import` accepts one multipart `file` and returns editor groups as JSON. The response contains `coords`, `wkt`, `regions`, and `bad_drawings`. A settings document adds `document`. Invalid geometry rows appear in `bad_drawings`; valid rows remain usable. A rejected feature never adds part of its geometry to the accepted groups. Imported drawings get the style of a new drawing (grey fill with a border), because without a colour they would not be drawn.
 
 `GET /api` and `POST /api` accept the original point and style parameters, uploaded `file`, remote `url`, or pasted `data`. Import options are:
 
