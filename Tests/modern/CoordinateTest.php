@@ -27,6 +27,7 @@ final class CoordinateTest extends TestCase
         self::assertTrue(Utility::onEarth((object)['x' => $actual[1], 'y' => $actual[0]]));
     }
 
+    /** The same list is read by Tests/node/canvas.test.mjs: the canvas editor marks problems before the server sees them. */
     public function testEveryListedWayToWriteAPlaceIsRead(): void
     {
         $cases = json_decode(file_get_contents(dirname(__DIR__).'/fixtures/coordinates.json'), true, 8, JSON_THROW_ON_ERROR);

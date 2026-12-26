@@ -24,7 +24,7 @@ with tempfile.TemporaryDirectory(prefix='simplemappr-browser-') as temporary:
         if args.credentials_file.stat().st_mode & 0o077:
             raise SystemExit('Fixture credential file must have mode 0600.')
         command[command.index(image):command.index(image)] = ['-v',str(args.credentials_file.resolve())+':/fixture/credentials.json:ro']
-    for script in ['contract.mjs','accessibility.mjs','offline.mjs']+(['owner.mjs'] if args.credentials_file else []):
+    for script in ['contract.mjs','accessibility.mjs','canvas.mjs','offline.mjs']+(['owner.mjs'] if args.credentials_file else []):
         result = subprocess.run(command+['node',script],stdin=subprocess.DEVNULL)
         status = status or result.returncode
     traces = list(staging.glob('*-trace.zip'))

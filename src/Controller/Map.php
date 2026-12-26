@@ -73,6 +73,15 @@ final class Map implements RestMethods
         return $this;
     }
 
+    /** The maps without their contents, newest first, for the canvas editor's list. */
+    public function summaries(): array
+    {
+        return array_map(fn($row) => [
+            'mid' => (int)$row->mid, 'title' => $row->title, 'created' => (int)$row->created, 'updated' => $row->updated ? (int)$row->updated : null,
+            'sid' => $row->sid ? (int)$row->sid : null, 'share' => $row->token ? MAPPR_URL.'/shared/'.$row->token : null,
+        ], $this->index(['sort' => 'updated'])->results);
+    }
+
     public static function loadOwned(int $mid, int $uid): ?array
     {
         $db = Database::getInstance();

@@ -7,7 +7,7 @@ final class OwnerLogin
     public const DEFAULT_PATH = '/owner';
     public const PATTERN = '#^/[a-z0-9][a-z0-9-]{2,62}$#D';
     private const RESERVED = [
-        'about', 'api', 'apidoc', 'application', 'auth', 'citation', 'data-credits', 'feedback', 'geojson',
+        'about', 'api', 'apidoc', 'application', 'auth', 'beta', 'citation', 'data-credits', 'feedback', 'geojson',
         'help', 'import', 'kml', 'login', 'logout', 'openapi', 'places', 'public', 'query', 'session', 'share', 'shared', 'user', 'usermap', 'wfs', 'wms',
     ];
 

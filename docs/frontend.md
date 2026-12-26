@@ -12,6 +12,7 @@ To work on the frontend directly (Node 26.12.0):
 
 ```sh
 npm ci
+npm run check:types
 npm run build
 npm test
 npm run check:build
@@ -20,9 +21,49 @@ npm audit --omit=dev
 
 The build writes `public/build/manifest.json` with content-hashed JS, CSS, images and license notices. PHP serves those paths in every environment and never writes assets. A missing manifest gives an explicit "rebuild" error.
 
+## The two editors
+
+`/` is the classic jQuery editor. `/beta` (`Session::BETA`) is the newer React one, called the canvas editor in the code. It is unlisted: nothing on the site links to it, it is `noindex`, and people get there only with the address. It links back to the classic editor, and signing in or out there returns there. The new editor marks those requests with `editor=beta` (`Session::startedIn()`), because a visitor who once opened `/beta` must not be sent there from the classic editor.
+
+They share the renderer, the map document and the browser storage, so the same settings must give the same picture, pixel for pixel, on screen and in downloads. `Tests/browser/canvas.mjs` compares both. What keeps them equal:
+
+- The canvas editor never draws the map itself. It shows the server's picture from `POST /application.json` and downloads from the same routes as the classic editor. While you drag or zoom it moves the last picture, then replaces it.
+- `mapForm` in `canvas/src/document.ts` builds the request. The server draws layers in the order it receives them, so they are sent in the order of `shapefiles.yml`: layers, labels, then `grid`. Coordinates and drawings use CRLF line ends, as a classic form does.
+- An angle (central longitude) is converted by the server, as in the classic editor, and each conversion zooms out a little. The canvas editor therefore sends every new angle with the view the first change started from (`Doc.start` in `store.ts`), and its reset button puts that view back.
+- `download_factor` changes relative line and symbol size in every format, SVG included. Never force it.
+- `public/images/basemap.png` and `basemap-scalebar.png` are what the classic editor shows before its first request. They must be the server's own drawing of an empty map. Replace them when the default map, its font or its data changes.
+
+### Canvas source
+
+`canvas/src/` is TypeScript and React, bundled by esbuild into one file. esbuild only strips types, so run `npm run check:types` too.
+
+| File | Holds |
+| --- | --- |
+| `document.ts` | The document, its defaults, and the preview and download requests |
+| `store.ts`, `persist.ts` | State, undo, and the browser copy shared with the classic editor |
+| `render.ts`, `stage.tsx`, `geo.ts` | Requesting pictures; showing, dragging and zooming them; screen to map coordinates |
+| `colors.ts` | The colours new layers get, and the colour picker's swatches |
+| `coords.ts`, `regions.ts` | Reading coordinates and places the way PHP does |
+| `panel.tsx`, `table.tsx`, `export.tsx`, `dialogs.tsx`, `palette.tsx` | The interface |
+| `filemeta.ts` | Writes the printed size into PNG, JPEG, TIFF and SVG files. Pixels are not touched. |
+| `theme.ts` | Light or dark interface: the system's choice until someone picks the other |
+| `i18n.ts`, `fr.ts` | English strings are the keys; `fr.ts` has the French |
+
+- `coords.ts` is a port of `Utility::makeCoordinates`, so the table can mark a problem before the server does. Change both together. PHPUnit and the Node tests read the same `Tests/fixtures/coordinates.json`.
+- `regions.ts` only splits the list. `src/PlaceNames.php` decides which places a name shades, for both editors.
+- Printed sizes assume 900 px is 174 mm. Text and symbols keep their size when the figure size changes.
+- Full screen is an ordinary map size: the size of the window, followed when the window changes. It is saved as plain width and height, and `simplemappr.canvas.screen` in the browser remembers that the working copy should follow. A map opened from a file or My Maps keeps its own size.
+- The map's place never depends on the sidebar. A wider sidebar slides over it, and only the controls make way.
+- Word gets its size from `print_width` (mm), which only the canvas editor sends, limited to the page margins. PowerPoint fits the slide.
+- `persist.ts` writes the browser copy only after a change made in that tab, so an idle tab can't overwrite newer work. It pads each kind of layer to three rows with default colours, because the classic editor reads its empty rows from there.
+- Colours in `canvas.css` are written once as `light-dark(light, dark)`. The map, its legend and scale bar and what is drawn over it stay light in both, because they show the printed figure. Layer symbols sit on a light tile, since they can be black.
+- A new layer takes the next free colour of its kind from `colors.ts` (points, shaded regions and drawings have ten each), also when it comes from a file. The classic editor keeps its fixed black and grey. Colours are map settings, so an existing map never changes.
+- The small pictures in `public/images/canvas/` were drawn by the server.
+
 ## Dependencies
 
 - jQuery 3.7.1 and jQuery UI 1.14.2 are exact npm dependencies. Only the UI modules the editor uses are bundled.
+- The canvas editor uses React, Radix UI, zustand, cmdk, lucide, sonner, react-colorful and proj4, all exact npm versions. The build adds the license of every package it bundles to the notices file.
 - Jcrop 0.9.12, ColorPicker and Tiny Circleslider are vendored. Their hashes and license headers are in the manifest. npm audit doesn't cover them, so treat them as maintenance debt.
 - Inter is the only font. Its Latin subsets come from `@fontsource-variable/inter` via `public/stylesheets/raw/fonts.css`, so a new language needs its subset added there.
 

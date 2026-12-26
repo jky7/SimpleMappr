@@ -29,7 +29,7 @@ final class OwnerLoginTest extends TestCase
             try { $this->withPath($path); self::fail("Accepted $path"); }
             catch (RuntimeException $e) { self::assertStringContainsString('SIMPLEMAPPR_OWNER_LOGIN_PATH', $e->getMessage(), $path); }
         }
-        foreach (['/login', '/session', '/api', '/about', '/help', '/data-credits', '/usermap', '/share'] as $path) {
+        foreach (['/login', '/session', '/api', '/about', '/help', '/data-credits', '/usermap', '/share', '/beta'] as $path) {
             try { $this->withPath($path); self::fail("Accepted reserved $path"); }
             catch (RuntimeException $e) { self::assertStringContainsString('built-in page', $e->getMessage(), $path); }
         }

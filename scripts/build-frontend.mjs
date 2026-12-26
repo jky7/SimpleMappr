@@ -1,4 +1,4 @@
-import {readFile,writeFile,mkdir,rm} from 'node:fs/promises';
+import {readFile,writeFile,mkdir,rm,readdir} from 'node:fs/promises';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {gzipSync} from 'node:zlib';
@@ -34,7 +34,13 @@ for(const [name,source]of [['jquery',await readFile('node_modules/jquery/dist/jq
  const digest=sha(code),file=`${name}.${digest.slice(0,12)}.js`;
  await writeFile(`${output}/${file}`,code);manifest.assets[name]={file,sha256:digest,bytes:Buffer.byteLength(code),gzipBytes:gzipSync(code).length};
 }
-for(const [name,contents]of [['editor-css','@import "../public/stylesheets/raw/fonts.css";\n@import "../node_modules/jquery-ui/themes/base/all.css";\n@import "../public/stylesheets/raw/styles.css";\n@import "../public/stylesheets/raw/editor-responsive.css";'],['pages-css','@import "../public/stylesheets/raw/fonts.css";\n@import "../public/stylesheets/raw/pages.css";']]){
+// The canvas editor (canvas/src): TypeScript and React in one file. `npm run check:types` checks the types; esbuild only strips them.
+const canvas=await build({entryPoints:['canvas/src/main.tsx'],bundle:true,minify:true,jsx:'automatic',target:['es2022'],define:{'process.env.NODE_ENV':'"production"'},legalComments:'none',metafile:true,write:false});
+{
+ const code=canvas.outputFiles[0].contents,digest=sha(code),file=`canvas.${digest.slice(0,12)}.js`;
+ await writeFile(`${output}/${file}`,code);manifest.assets.canvas={file,sha256:digest,bytes:code.length,gzipBytes:gzipSync(code).length};
+}
+for(const [name,contents]of [['canvas-css','@import "../canvas/src/canvas.css";'],['editor-css','@import "../public/stylesheets/raw/fonts.css";\n@import "../node_modules/jquery-ui/themes/base/all.css";\n@import "../public/stylesheets/raw/styles.css";\n@import "../public/stylesheets/raw/editor-responsive.css";'],['pages-css','@import "../public/stylesheets/raw/fonts.css";\n@import "../public/stylesheets/raw/pages.css";']]){
  const css=await build({stdin:{contents,resolveDir:path.join(process.cwd(),'scripts'),loader:'css',sourcefile:name+'.css'},bundle:true,minify:true,write:false,outdir:output,assetNames:'images/[name]-[hash]',loader:{'.png':'file','.gif':'file','.jpg':'file','.svg':'file','.woff2':'file'}});
  for(const item of css.outputFiles){
   let file=path.relative(path.resolve(output),item.path);const digest=sha(item.contents);
@@ -46,6 +52,10 @@ for(const [name,contents]of [['editor-css','@import "../public/stylesheets/raw/f
 let licenses='SimpleMappr frontend third-party notices\n\n';
 for(const [name,file]of [['jQuery 3.7.1','node_modules/jquery/LICENSE.txt'],['jQuery UI 1.14.2','node_modules/jquery-ui/LICENSE.txt'],['Inter 5.3.0 (@fontsource-variable/inter, SIL OFL 1.1)','node_modules/@fontsource-variable/inter/LICENSE']])licenses+=name+'\n'+await readFile(file,'utf8')+'\n\n';
 for(const name of retained){const source=await readFile(`public/javascript/${name}`,'utf8');licenses+=name+'\n'+source.slice(0,source.indexOf('*/')+2)+'\n\n';}
+for(const directory of [...new Set(Object.keys(canvas.metafile.inputs).flatMap(f=>f.match(/^.*node_modules\/(?:@[^/]+\/)?[^/]+/)?.[0]??[]))].sort()){
+ const about=JSON.parse(await readFile(`${directory}/package.json`,'utf8')),text=(await readdir(directory)).find(f=>/^licen[cs]e/i.test(f));
+ licenses+=`${about.name} ${about.version} (${about.license})\n${text?await readFile(`${directory}/${text}`,'utf8'):`Copyright its authors. Source: ${about.repository?.url??about.repository??about.homepage}`}\n\n`;
+}
 const licenseFile='licenses.'+sha(licenses).slice(0,12)+'.txt';await writeFile(`${output}/${licenseFile}`,licenses);
 manifest.assets.licenses={file:licenseFile,sha256:sha(licenses),bytes:Buffer.byteLength(licenses),gzipBytes:gzipSync(licenses).length};
 await writeFile(`${output}/manifest.json`,JSON.stringify(manifest,null,2)+'\n');

@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+
+{% block meta %}
+<meta name="robots" content="noindex, nofollow, noarchive">
+{% include "fragments/fragment.meta.html" %}
+{% endblock meta %}
+
+{% block stylesheet %}
+{# data-cfasync: Cloudflare's Rocket Loader would run these late, and the page would open light before it turns dark. #}
+<script data-cfasync="false">try { const theme = localStorage.getItem('simplemappr.canvas.theme'); if (theme) document.documentElement.dataset.theme = theme; } catch { /* storage is off */ }</script>
+<link rel="stylesheet" href="{{ canvas_stylesheet }}">
+{% endblock stylesheet %}
+
+{% block pageheader %}{% endblock pageheader %}
+
+{% block content %}
+<noscript>{{ "Sorry, you must enable JavaScript to use this site."|trans }}</noscript>
+<div id="canvas"></div>
+{% endblock content %}
+
+{% block footer %}
+<script type="application/json" id="canvas-config">{{ canvas_config|raw }}</script>
+<script data-cfasync="false" src="{{ canvas_script }}"></script>
+{% endblock footer %}

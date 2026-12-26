@@ -15,7 +15,7 @@
 {% elseif login_enabled %}<p>{{ "No sign-in providers are configured."|trans }}</p>
 {% else %}<p>{{ "Saving is available after the deployment owner is configured."|trans }}</p>{% endif %}
 </div>
-<p class="card-footer"><a href="{{ base }}/">{{ "Return to the map editor"|trans }}</a></p>
+<p class="card-footer"><a href="{{ base }}{{ editor }}">{{ "Return to the map editor"|trans }}</a></p>
 </div>
 </main>
 {% endblock %}

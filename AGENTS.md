@@ -108,6 +108,12 @@ curl --fail http://127.0.0.1:8080/_runtime
 - Browser documents follow schema v1. Accept `[]` only as an empty dictionary. Preserve raw invalid rows, underscore layer names and explicit `false`.
 - Browser state is scoped to the owner or guest namespace. Only signed-in owners migrate legacy history. Never store CSRF or transport fields.
 
+### Canvas editor
+
+- `/beta` (`canvas/src`, React) sits beside the classic editor at `/`. It is unlisted: never link to it from the classic editor, the other pages or the README, and keep it `noindex`. The owner requires pixel-identical maps and downloads from both for the same settings, so never draw the map in the browser or give the canvas its own render path. [frontend.md](docs/frontend.md#the-two-editors) lists what keeps them equal; run `Tests/browser/canvas.mjs` after touching requests, defaults or layers.
+- Layers are drawn in the order they arrive in the request. Send them in `shapefiles.yml` order.
+- Change `Utility::makeCoordinates` and `canvas/src/coords.ts` together, and add the case to `Tests/fixtures/coordinates.json`.
+
 ## Private release operations
 
 - Push and open PRs for this repo as the `jky7` GitHub account. If `gh auth status` shows another active account, run `gh auth switch -u jky7` first.

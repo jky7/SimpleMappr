@@ -12,7 +12,7 @@ The PHP stack includes Firebase PHP-JWT (sign-in tokens), GeoPHP, Twig, Phroute,
 
 Inter (SIL OFL 1.1) is the only font. The editor bundles the Latin and Latin Extended subsets of `@fontsource-variable/inter`, with its license in the notices file. Rendered maps use Debian's `fonts-inter` Regular and Bold through `mapserver/fonts/fonts.list` (license in `/usr/share/doc/fonts-inter/copyright`).
 
-The editor uses pinned jQuery and jQuery UI. Jcrop, ColorPicker and Tiny Circleslider are vendored with their notices and hashes. npm audit doesn't cover them, and their notices must survive frontend rebuilds.
+The classic editor uses pinned jQuery and jQuery UI. The canvas editor uses React, Radix UI and the other packages in `package.json`; the build copies each bundled package's license into the notices file. Jcrop, ColorPicker and Tiny Circleslider are vendored with their notices and hashes. npm audit doesn't cover them, and their notices must survive frontend rebuilds.
 
 Natural Earth datasets are public domain. Each profile manifest records the archive URL, version, archive and member hashes, and the Natural Earth terms URL. The minimal inventory is `Tests/fixtures/manifest.json`; optional ones are under `config/asset-profiles/`. Versions come from the archive contents, which can differ from the download site's label (the railroad archive, for example, contains 4.1.0 metadata).
 

@@ -17,6 +17,7 @@ Which check covers each feature. Commands are in [development.md](development.md
 | Citation create/edit/delete, unsafe URL recovery, text display and RSS | Citation modern suite; administrator browser contract; actual owner UI acceptance |
 | Database recovery, original JSON/share/citation bytes, new sessions, owner rotation | `scripts/check-backup-restore`; operator review of the isolated restored instance |
 | Keyboard, 375px layout, WCAG 2 A/AA and 2.1 A/AA | Pinned Chromium/Firefox keyboard and Axe contract; manual UI review |
+| The classic and canvas editors draw and download the same map; table entry, search, export, phone width and WCAG in the canvas editor | `Tests/browser/canvas.mjs` in Chromium and Firefox; `CanvasHttpTest`; `Tests/node/canvas.test.mjs` |
 | Failed preview/image/download recovery, input retention | Browser request-fault contract |
 | Temporary preview expiration and eligible cleanup | Actual isolated image-creation cleanup fixture; immutable saved-map byte comparison |
 | Dependency reproducibility, platform requirements and security audits | Pinned image/package snapshots, Composer/npm locks and release CI |
@@ -28,6 +29,7 @@ Which check covers each feature. Commands are in [development.md](development.md
 - Optional dataset profiles run only in the manually requested release lane, separately from PR checks.
 - Real Google and GitHub sign-in needs operator credentials. Fixtures prove the app flow, not your provider registration; follow [social sign-in](social-login.md#5-test-it-for-real) before going public.
 - Safari and real touch devices aren't tested.
+- The canvas editor's own saving and sharing dialogs were checked by hand. The release checks cover the server routes behind them.
 - Records from the retired hosted service can't be recovered without an actual database backup.
 
 ## Evidence
