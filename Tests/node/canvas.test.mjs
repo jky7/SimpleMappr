@@ -68,6 +68,25 @@ test('an Excel workbook reads like the same table in a CSV',async()=>{
  await assert.rejects(readWorkbook(file.subarray(0,60)));
  await assert.rejects(readWorkbook(workbook([{rows:' '.repeat(41*1024*1024)}])),/Too large/);
 });
+const sheet=(rows,strings)=>{globalThis.DOMParser=dom.window.DOMParser;return readWorkbook(workbook([{rows}],strings));},num=(r,v,t='n')=>`<c r="${r}" t="${t}"><v>${v}</v></c>`,HEAD='<row><c r="A1" t="str"><v>lat</v></c><c r="B1" t="str"><v>lon</v></c></row>';
+test('Excel error and TRUE/FALSE cells are flagged and never plotted',async()=>{
+ for(const [v,t] of [['#DIV/0!','e'],['#N/A','e'],['#VALUE!','e'],['#CALC!','e'],['1','b'],['0','b'],['1e999','n']])for(const head of [HEAD,''])for(const cells of [num('A2',v,t)+num('B2',42),num('A2',42)+num('B2',v,t),num('A2',v,t)+num('B2',v,t)]){
+  const [group]=readTable(await sheet(`${head}<row>${cells}</row><row>${num('A3',45.5)+num('B3',-73.6)}</row>`),'x'),rows=group.data.split('\n').map(r=>readRow(r));
+  assert.equal(rows.length,2,group.data);assert.ok(rows[0].error,`${v} gave ${group.data}`);assert.equal(rows[1].error,undefined);
+ }
+});
+test('Excel numbers are written without an exponent',async()=>{
+ for(const [v,want] of [['0.0000001','0.0000001'],['-1E-7','-0.0000001'],['1.2345E-9','0.0000000012345'],['-9.9999999999999995E-7','-0.000001'],['-1E-30','0'],['52.869999999999997','52.87'],['1E+21','1000000000000000000000']])
+  assert.deepEqual(readTable(await sheet(`${HEAD}<row>${num('A2',v)+num('B2',42)}</row><row>${num('A3',42)+num('B3',v)}</row>`),'x'),[{title:'x',data:`${want}, 42\n42, ${want}`}],v);
+ assert.ok(readRow('1000000000000000000000, 42').error);
+});
+test('sparse Excel rows cannot blow up the text',async()=>{
+ const styled=Array.from({length:50},(_,i)=>`<row>${num(`A${i+1}`,45.5)+num(`B${i+1}`,-73.6)}<c r="XFD${i+1}" s="1"/></row>`).join('');
+ assert.equal(await sheet(styled),Array(50).fill('45.5\t-73.6').join('\n'));
+ for(const ref of ['XFE1','AAAA1','a1','1','A-1','__proto__'])await assert.rejects(sheet(`<row>${num(ref,1)}</row>`),/cell/,ref);
+ await assert.rejects(sheet(`<row>${num('XFD1',1)}</row>`.repeat(700)),/Too large/);
+ await assert.rejects(sheet('<row><c r="A1" t="s"><v>0</v></c></row>'.repeat(20),`<si><t>${'x'.repeat(1024*1024)}</t></si>`),/Too large/);
+});
 test('every kind of line ending keeps every row',async()=>{
  const rows=['Wolf,45.5,-73.6','Wolf,46.1,-72','Fox,50.2,-110.4',''],read=end=>readTable(rows.join(end),'x');
  assert.deepEqual(read('\n'),[{title:'Wolf',data:'45.5, -73.6\n46.1, -72'},{title:'Fox',data:'50.2, -110.4'}]);
