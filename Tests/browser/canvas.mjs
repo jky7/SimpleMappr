@@ -40,7 +40,7 @@ for(const name of (process.env.SIMPLEMAPPR_BROWSERS||'chromium,firefox').split('
   const page=await context.newPage();page.setDefaultTimeout(20000);page.on('pageerror',error=>receipt.pageErrors.push(error.message));
   await page.goto(site+(editor==='canvas'?'/beta':'/'));
   if(editor==='canvas')await page.locator('#figure[data-ready=true] img.picture').waitFor();
-  else if(stored)await page.waitForFunction(()=>/preview-|_preview/.test(document.querySelector('#mapOutputImage').getAttribute('src'))&&document.querySelector('#mapOutput').getAttribute('aria-busy')!=='true');
+  else if(stored)await page.waitForFunction(()=>/^blob:/.test(document.querySelector('#mapOutputImage').getAttribute('src'))&&document.querySelector('#mapOutput').getAttribute('aria-busy')!=='true');
   return page;
  }
  async function saved(page,button){
@@ -66,8 +66,9 @@ for(const name of (process.env.SIMPLEMAPPR_BROWSERS||'chromium,firefox').split('
    await classic.locator('a.toolsDownload').click();await canvas.keyboard.press('Control+d');
    const files=await Promise.all([saved(classic,classic.getByRole('dialog',{name:'Download',exact:true}).getByRole('button',{name:'Download',exact:true})),saved(canvas,canvas.locator('.ex-go'))]);
    if(stored.download_filetype==='png')expect(await pixels(canvas,'data:image/png;base64,'+files[1].toString('base64'))).toEqual(await pixels(classic,'data:image/png;base64,'+files[0].toString('base64')));
-   else{ // Only the printed size on the outer element differs.
-    const plain=file=>file.toString('utf8').replace(/<svg\b[^>]*>/,tag=>tag.replace(/\s(?:width|height)="[^"]*"/g,''));expect(plain(files[1])).toBe(plain(files[0]));expect(files[1].toString('utf8')).toMatch(/<svg\b[^>]*\swidth="[\d.]+mm"/);
+   else{
+    expect(files[1].toString('utf8')).toEqual(files[0].toString('utf8'));
+    expect(files[1].toString('utf8')).toMatch(/<svg\b[^>]*\swidth="[\d.]+mm"/);
    }
    await classic.context().close();await canvas.context().close();return {picture:seen[0][0]};
   });
@@ -83,11 +84,10 @@ for(const name of (process.env.SIMPLEMAPPR_BROWSERS||'chromium,firefox').split('
     await classic.waitForFunction(old=>{const image=document.querySelector('#mapOutputImage');return image.getAttribute('src')!==old&&image.complete&&document.querySelector('#mapOutput').getAttribute('aria-busy')!=='true';},old);
     await canvas.locator('input[type=file]').first().setInputFiles(file);await expect.poll(async()=>(await pixels(canvas,'img.picture')).hash).not.toBe(empty);
     await expect.poll(()=>read(canvas)).not.toBeNull();const [there,here]=[await read(classic),await read(canvas)];expect(places(here)).toEqual(places(there));
-    // The canvas editor gives every new layer its own colour, the classic one a fixed colour. With the same colours the maps match.
+    expect(there).toEqual(here);
     if(name==='old-mac.csv')expect(here).toEqual([[['Wolf',2,'0 0 0'],['Fox',1,'214 40 40']],[]]);
-    else{expect(here[1].map(row=>row[2])).toEqual(['66 133 214','225 105 30']);expect(there[1].map(row=>row[2])).toEqual(['150 150 150','150 150 150']);expect((await pixels(classic,'#mapOutputImage')).hash).not.toBe(empty);}
-    const same=await visit('classic',await canvas.evaluate(()=>JSON.parse(localStorage.getItem('simplemappr.editor.v1.guest')).current));
-    await expect.poll(()=>pixels(canvas,'img.picture')).toEqual(await pixels(same,'#mapOutputImage'));await same.context().close();
+    else{expect(here[1].map(row=>row[2])).toEqual(['66 133 214','225 105 30']);expect((await pixels(classic,'#mapOutputImage')).hash).not.toBe(empty);}
+    await expect.poll(()=>pixels(canvas,'img.picture')).toEqual(await pixels(classic,'#mapOutputImage'));
     await classic.context().close();await canvas.context().close();
    }
    return {};
@@ -109,7 +109,16 @@ for(const name of (process.env.SIMPLEMAPPR_BROWSERS||'chromium,firefox').split('
    // A canvas tab nobody touches must not write its older copy over newer work when it closes.
    const idle=await first.context().newPage();await idle.goto(site+'/beta');await idle.locator('#figure[data-ready=true] img.picture').waitFor();
    await first.goto(site+'/');await first.waitForFunction(()=>document.querySelector('[name="coords[0][title]"]').value==='Renamed');await first.locator('a[href="#map-regions"]').click();
-   await expect(first.locator('[name="regions[0][color]"]')).toHaveValue('150 150 150');await expect(first.locator('[name="regions[0][border]"]')).toBeChecked();
+   await expect(first.locator('#mapOutput')).toHaveAttribute('aria-busy','false');
+   await first.locator('a[href="#map-preview"]').click();
+   await first.locator('a.toolsUndo').click();
+   await expect(first.locator('[name="coords[0][title]"]')).toHaveValue('Shared');
+   await first.goto(site+'/beta');await first.locator('#figure[data-ready=true] img.picture').waitFor();
+   await first.keyboard.press('Control+y');await expect(first.getByLabel('Legend text')).toHaveValue('Renamed');
+   await expect.poll(async()=>(await store()).coords[0].title).toBe('Renamed');
+   await first.goto(site+'/');await expect(first.locator('#mapOutput')).toHaveAttribute('aria-busy','false');
+   await first.locator('a[href="#map-regions"]').click();
+   await expect(first.locator('[name="regions[0][color]"]')).toHaveValue('253 180 98');await expect(first.locator('[name="regions[0][border]"]')).toBeChecked();
    await first.locator('[name="regions[0][title]"]').fill('Home');await first.locator('[name="regions[0][data]"]').fill('Canada');await first.keyboard.press('Escape');
    const again=first.waitForResponse(response=>new URL(response.url()).pathname.endsWith('/application.json'));await first.locator('#map-regions button.submitForm').click();await again;await expect.poll(async()=>(await store()).regions[0].data).toBe('Canada');
    await idle.goto('about:blank');await idle.close();expect((await store()).regions[0].data).toBe('Canada');await first.context().close();

@@ -129,9 +129,10 @@ button[disabled], button[disabled]:hover, button[disabled]:active{color:#666 !im
 #jcrop-dimension-h{margin-left:2px;text-align:left;}
 #map{position:absolute;top:40px;left:0;width:900px;}
 #mapImage{position:relative;}
-#mapOutput{height:450px;}
+#mapOutput{height:var(--map-height,450px);}
 #mapOutputImage{background-color:#fff;cursor:grab;transform-origin:0 0;}
-#mapOutput.mapper-panned{overflow:hidden;background-color:#fff;}
+#mapOutput.mapper-panned{position:relative;overflow:hidden;background-color:#fff;}
+#mapOutput.mapper-panned>.previous-view{position:absolute;left:0;top:0;max-width:none;transform-origin:0 0;pointer-events:none;}
 #mapOutput.mapper-panning #mapOutputImage{cursor:grabbing;user-select:none;}
 #mapControls{position:absolute;width:60px;height:60px;background-color:transparent;z-index:4;top:5px;left:5px;}
 #mapControls .controls{position:absolute;}

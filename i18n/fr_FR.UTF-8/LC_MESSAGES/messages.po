@@ -1400,6 +1400,12 @@ msgstr "CSV, TSV, WKT, GeoJSON, KML, GeoRSS ou paramètres enregistrés. Maximum
 msgid "Text encoding"
 msgstr "Encodage du texte"
 
+msgid "Automatic"
+msgstr "Automatique"
+
+msgid "Imported data"
+msgstr "Données importées"
+
 msgid "Type Well-Known Text (WKT), or import a geometry file in Point Data."
 msgstr "Saisissez du texte WKT ou importez un fichier géométrique dans Données ponctuelles."
 

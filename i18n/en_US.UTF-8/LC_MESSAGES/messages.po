@@ -1112,6 +1112,12 @@ msgstr "CSV, TSV, WKT, GeoJSON, KML, GeoRSS or saved map settings. Maximum 5 MiB
 msgid "Text encoding"
 msgstr "Text encoding"
 
+msgid "Automatic"
+msgstr "Automatic"
+
+msgid "Imported data"
+msgstr "Imported data"
+
 msgid "Type Well-Known Text (WKT), or import a geometry file in Point Data."
 msgstr "Type Well-Known Text (WKT), or import a geometry file in Point Data."
 
