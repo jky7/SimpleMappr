@@ -92,7 +92,7 @@ A Lambert map needs its line and polygon layers cut along the meridian opposite 
 
 - Tiles come from fixed NASA GIBS ASTER endpoints: greyscale JPEGs plus colour-index PNGs (`index-` cache names) whose palette must match `config/aster-gdem-color-index.json`.
 - Limits: at most 256 tiles per map, 32 concurrent HTTP/2 fetches, source level 12 at most, and a 15-second deadline covering DNS, transfer and cache locks. Network fetches run outside the cache lock; validated tiles publish in batches under a brief lock with one eviction pass per batch. Warm cache hits skip spawning the fetch helper.
-- Grey relief applies the lookup curve `0:50,32:50,128:132,144:150,192:225,255:239`. Colour relief pre-composites elevation tints (`DetailedRelief::TINTS`) with greyscale shading (soft-light 85%, multiply 25%) into cached `colour-` RGBA PNG tiles drawn as a single masked raster layer, with Natural Earth lakes and rivers on top.
+- Grey relief applies the lookup curve `0:50,32:50,128:132,144:150,192:225,255:239`. Colour relief pre-composites elevation tints (`DetailedRelief::TINTS`) with greyscale shading (soft-light 85%, multiply 25%) into cached `colour-` RGBA PNG tiles via the compiled multi-threaded C helper `/usr/local/bin/simplemappr-bake-tile` (`tools/bake-colour-tile.c`, with a pure-PHP fallback), drawn as a single masked raster layer with Natural Earth lakes and rivers on top.
 - Calibration fixtures: the 177 km Alps view checks the Po plain median.
 
 The Landsat path (`landsat-` cache names, `DatasetCredits::DETAILED_IMAGERY`) served only the retired Blue Marble layer and can't be reached from the editor.
