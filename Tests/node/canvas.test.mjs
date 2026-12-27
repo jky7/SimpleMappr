@@ -4,6 +4,7 @@ import {readFile,readdir} from 'node:fs/promises';
 import path from 'node:path';
 import {build} from 'esbuild';
 import {JSDOM} from 'jsdom';
+import {deflateRawSync} from 'node:zlib';
 const root=path.resolve(import.meta.dirname,'../..'),fixture=name=>readFile(path.join(root,'Tests/fixtures',name),'utf8').then(JSON.parse);
 /** Bundles canvas modules in memory, so the tests run the same source as the browser. */
 async function load(names){
@@ -13,7 +14,7 @@ async function load(names){
 }
 // The page's configuration, in the server's own order.
 globalThis.document={getElementById:()=>({textContent:JSON.stringify({layers:{countries:'',stateprovinces:'',lakesOutline:'',lakes:'',rivers:'',oceans:'',relief:''},labels:{lakenames:'',countrynames:''},language:'en',locale:'en_US',locales:[],projections:[]})})};
-const [{readRow,readTable,suggestFix},doc,{fr},{withPrintedSize},regions,{COLORS,nextColor,swatches}]=await Promise.all([load(['coords']),load(['document']),load(['fr']),load(['filemeta']),load(['regions']),load(['colors'])]);
+const [{readRow,readTable,suggestFix},doc,{fr},{withPrintedSize},regions,{COLORS,nextColor,swatches},{isZip,readWorkbook}]=await Promise.all([load(['coords']),load(['document']),load(['fr']),load(['filemeta']),load(['regions']),load(['colors']),load(['xlsx'])]);
 const dom=new JSDOM('',{url:'http://localhost',runScripts:'outside-only'});dom.window.eval(await readFile(path.join(root,'public/javascript/map-document.js'),'utf8'));
 const normalize=source=>JSON.parse(JSON.stringify(dom.window.SimpleMapprDocument.normalize(source)));test.after(()=>dom.window.close());
 
@@ -40,6 +41,32 @@ test('tables are grouped by name in every supported layout',()=>{
 test('the downloadable template imports as it is',async()=>{
  const text=await readFile(path.join(root,'public/files/template.csv'),'utf8');
  assert.deepEqual(readTable(text,'x'),[{title:'Canis lupus',data:'52.87, -118.08\n44.6, -110.5'},{title:'Canis latrans',data:'39.55, -105.78'}]);
+});
+/** A workbook as Excel lays it out; `sheets` holds each sheet's rows as XML. */
+function workbook(sheets,strings=''){
+ const files={'xl/workbook.xml':`<workbook xmlns:r="r"><sheets>${sheets.map((s,i)=>`<sheet name="S${i}" ${s.hidden?'state="hidden" ':''}r:id="r${i}"/>`).join('')}</sheets></workbook>`,
+  'xl/_rels/workbook.xml.rels':`<Relationships>${sheets.map((_,i)=>`<Relationship Id="r${i}" Target="${i%2?'/xl/':''}worksheets/s${i}.xml"/>`).join('')}</Relationships>`,'xl/sharedStrings.xml':`<sst>${strings}</sst>`};
+ sheets.forEach((s,i)=>files[`xl/worksheets/s${i}.xml`]=`<worksheet><sheetData>${s.rows}</sheetData></worksheet>`);
+ const local=[],central=[];let at=0;
+ for(const [name,text] of Object.entries(files)){
+  const n=Buffer.from(name),d=deflateRawSync(text),l=Buffer.alloc(30),c=Buffer.alloc(46);
+  l.writeUInt32LE(0x04034b50);l.writeUInt16LE(8,8);l.writeUInt16LE(n.length,26);c.writeUInt32LE(0x02014b50);c.writeUInt16LE(8,10);c.writeUInt32LE(d.length,20);c.writeUInt16LE(n.length,28);c.writeUInt32LE(at,42);
+  local.push(l,n,d);central.push(c,n);at+=30+n.length+d.length;
+ }
+ const e=Buffer.alloc(22);e.writeUInt32LE(0x06054b50);e.writeUInt16LE(central.length/2,10);e.writeUInt32LE(at,16);return new Uint8Array(Buffer.concat([...local,...central,e]));
+}
+test('an Excel workbook reads like the same table in a CSV',async()=>{
+ globalThis.DOMParser=dom.window.DOMParser;
+ const strings='<si><t>name</t></si><si><t>latitude</t></si><si><t>longitude</t></si><si><r><t>Canis </t></r><r><t>lupus</t></r><rPh><t>x</t></rPh></si>';
+ const rows='<row><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c><c r="C1" t="s"><v>2</v></c></row><row><c r="A2" t="s"><v>3</v></c><c r="B2"><v>52.869999999999997</v></c><c r="C2"><v>-118.08</v></c></row><row/><row><c r="A4" t="inlineStr"><is><t>Canis &quot;latrans&quot;</t></is></c><c r="B4"><v>39.55</v></c><c r="C4"><f>-100-5.78</f><v>-105.78</v></c></row>';
+ const file=workbook([{hidden:true,rows:'<row><c><v>1</v></c></row>'},{rows:''},{rows}],strings);assert.ok(isZip(file));
+ assert.deepEqual(readTable(await readWorkbook(file),'x'),[{title:'Canis lupus',data:'52.87, -118.08'},{title:'Canis "latrans"',data:'39.55, -105.78'}]);
+ const cell=(r,v)=>`<c r="${r}" t="str"><v>${v}</v></c>`,read=async rows=>readTable(await readWorkbook(workbook([{rows}])),'x');
+ assert.deepEqual(await read(`<row>${cell('B1','lat')+cell('C1','lon')}</row><row>${cell('A2','note')+cell('B2','45.5')+cell('C2','-73.6')}</row>`),[{title:'x',data:'45.5, -73.6'}]);
+ assert.deepEqual(await read(`<row>${cell('A1','name,latitude,longitude')}</row><row>${cell('A2','Fox,50.2,-110.4')}</row>`),[{title:'Fox',data:'50.2, -110.4'}]);
+ assert.equal(await readWorkbook(workbook([{rows:''}])),'');
+ await assert.rejects(readWorkbook(file.subarray(0,60)));
+ await assert.rejects(readWorkbook(workbook([{rows:' '.repeat(41*1024*1024)}])),/Too large/);
 });
 test('every kind of line ending keeps every row',async()=>{
  const rows=['Wolf,45.5,-73.6','Wolf,46.1,-72','Fox,50.2,-110.4',''],read=end=>readTable(rows.join(end),'x');

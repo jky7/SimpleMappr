@@ -9,6 +9,7 @@ import { accepts, placeKey, readPlaces, samePlace, togglePlace, writePlaces, typ
 import { DISTINCT } from './markers';
 import { COLORS, nextColor } from './colors';
 import { fingerprint, readMap } from './persist';
+import { isZip, readWorkbook } from './xlsx';
 import { n, t } from './i18n';
 import type { Kind } from './types';
 
@@ -67,7 +68,7 @@ export function finishDrawing(shape: 'POLYGON' | 'LINESTRING', corners: XY[]) {
 }
 
 /* ---- Bringing data in ---- */
-export const ACCEPT = '.csv,.tsv,.txt,.wkt,.json,.geojson,.kml,.xml,.rss';
+export const ACCEPT = '.xlsx,.csv,.tsv,.txt,.wkt,.json,.geojson,.kml,.xml,.rss';
 function merge(points: Group[], wkt: Group[], dropped: number) {
   const d = act().doc, join = <T extends Group & { color: string }>(old: T[], add: Group[], make: (p: Group & { color: string }) => T, kind: Kind): T[] => {
     const out = [...old]; for (const g of add) { const i = out.findIndex(l => l.title === g.title); if (i >= 0) out[i] = { ...out[i], data: append(out[i].data, g.data) }; else out.push(make({ title: g.title, data: g.data, color: nextColor(kind, out) })); } return out;
@@ -94,10 +95,17 @@ export async function importText(text: string, name = 'pasted.txt') {
     else merge(r.coords, r.wkt, r.bad_drawings.length);
   } catch (e) { toast.error(t('Nothing was imported'), { description: (e as Error).message }); }
 }
-/** Reads the text encodings spreadsheets really save: UTF-8, UTF-16 with its mark, and Windows-1252. */
+/** Reads Excel workbooks, and the text encodings spreadsheets really save: UTF-8, UTF-16 with its mark, and Windows-1252. */
 export async function importAny(file: File) {
   if (file.size > 5 * 1024 * 1024) { toast.error(t('That file is larger than 5 MiB')); return; }
   const b = new Uint8Array(await file.arrayBuffer()); let s: string;
+  if (isZip(b)) {
+    const sheet = await readWorkbook(b).catch(() => null);
+    if (sheet === null) toast.error(t('That spreadsheet could not be read'), { description: t('Save the spreadsheet as CSV and try again.') });
+    else if (!sheet) toast.error(t('Nothing was imported'), { description: t('The spreadsheet is empty.') });
+    else await importText(sheet, 'spreadsheet.csv');
+    return;
+  }
   if (b[0] === 0xff && b[1] === 0xfe) s = new TextDecoder('utf-16le').decode(b);
   else if (b[0] === 0xfe && b[1] === 0xff) s = new TextDecoder('utf-16be').decode(b);
   else try { s = new TextDecoder('utf-8', { fatal: true }).decode(b); } catch { s = new TextDecoder('windows-1252').decode(b); }
