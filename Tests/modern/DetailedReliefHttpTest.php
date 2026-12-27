@@ -228,6 +228,36 @@ final class DetailedReliefHttpTest extends TestCase
         }
     }
 
+    public function testWmsLambertCrsClipsLandMaskAndGeographicUsesNativeShapefile(): void
+    {
+        $previous=$_REQUEST;
+        try {
+            $source=new \projectionObj('EPSG:4326');$target=new \projectionObj('EPSG:3112');
+            $extent=new \rectObj(148.0,-36.6,148.6,-36.2);self::assertSame(MS_SUCCESS,$extent->project($source,$target));
+            $_REQUEST=['SERVICE'=>'WMS','REQUEST'=>'GetMap','VERSION'=>'1.1.1','LAYERS'=>'reliefgrey','SRS'=>'EPSG:3112','BBOX'=>implode(',',[$extent->minx,$extent->miny,$extent->maxx,$extent->maxy]),'WIDTH'=>600,'HEIGHT'=>300,'FORMAT'=>'image/png'];
+            $service=new \SimpleMappr\Mappr\WebServices\Wms();
+            $service->makeService()->execute();
+            $mask=$service->get_map_obj()->getLayerByName('internal_detailed_relief_land');
+            self::assertNotNull($mask);
+            self::assertSame(MS_INLINE,$mask->connectiontype,'Lambert WMS must clip the land mask rather than using the unclipped shapefile.');
+            $bytes=$service->createOutput();
+            $this->assertDetailedPixels($bytes,600,300);
+
+            $_REQUEST=array_replace($this->document(),['download'=>1]);
+            $application=(new \SimpleMappr\Mappr\Application\Application())->execute();
+            $geoMask=$application->get_map_obj()->getLayerByName('internal_detailed_relief_land');
+            self::assertNotNull($geoMask);
+            self::assertSame(MS_SHAPEFILE,$geoMask->connectiontype,'Geographic detailed relief should use the native land shapefile mask.');
+            $lock=DetailedRelief::CACHE.'/.lock';
+            if (is_file($lock) && is_writable($lock)) {
+                unlink($lock);
+                $warm=(new \SimpleMappr\Mappr\Application\Application())->execute();
+                self::assertNotNull($warm->get_map_obj()->getLayerByName('internal_detailed_relief'));
+                self::assertFileExists($lock);
+            }
+        } finally { $_REQUEST=$previous; }
+    }
+
     public function testWmsAxisOrderXmlAndCaseSelectTheSameDetailedSource(): void
     {
         $query=['SERVICE'=>'WMS','REQUEST'=>'GetMap','VERSION'=>'1.1.1','LAYERS'=>'RELIEFGREY','SRS'=>'EPSG:4326','CRS'=>'EPSG:3857','BBOX'=>'6.5,45.8,6.9,46.0','WIDTH'=>600,'HEIGHT'=>300,'FORMAT'=>'image/png'];

@@ -14,7 +14,8 @@ final class SeamCutStore
     /** GDAL and GEOS do the cutting, so another version of either makes new cuts. */
     private const PACKAGES = '/usr/local/share/simplemappr-packages.tsv';
     /** All attributes stay, because region filters use them. UTF-8 is what a live cut returns. */
-    private const FORMAT = ['-f', 'ESRI Shapefile', '-lco', 'ENCODING=UTF-8'];
+    private const FORMAT = ['-f', 'ESRI Shapefile', '-lco', 'ENCODING=UTF-8', '-lco', 'SPATIAL_INDEX=YES'];
+    private static ?string $packagesHash = null;
     /** The largest dataset, ecoregions, takes about ten seconds. */
     private const BUILD_SECONDS = 60;
     /** Wait this long before retrying a cut that could not be stored. */
@@ -29,7 +30,8 @@ final class SeamCutStore
     public function path(string $source, string $vrt): ?string
     {
         if (!is_dir($this->directory) || !is_writable($this->directory)) { return null; }
-        $entry = $this->directory.'/'.hash('sha256', implode('|', [$vrt, @filemtime($source), @filesize($source), @md5_file(self::PACKAGES), ...self::FORMAT]));
+        self::$packagesHash ??= (string)@md5_file(self::PACKAGES);
+        $entry = $this->directory.'/'.hash('sha256', implode('|', [$vrt, @filemtime($source), @filesize($source), self::$packagesHash, ...self::FORMAT]));
         if ($path = $this->hold($entry)) { return $path; }
         clearstatcache();
         if ((@filemtime($entry.'.failed') ?: 0) > time() - self::RETRY) { return null; }

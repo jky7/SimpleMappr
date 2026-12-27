@@ -28,6 +28,7 @@ const post = (body: URLSearchParams | FormData): RequestInit => ({ method: 'POST
 export type Rendered = {
   mapOutputImage: string; size: [number, number]; rendered_bbox: string; rendered_rotation: number | string; rendered_projection: string;
   rendered_origin: string | number | false | null; legend_url: string | null; scalebar_url: string | null; bad_points: string; bad_drawings: string;
+  relief_source?: unknown;
 };
 export const renderMap = (form: URLSearchParams, signal: AbortSignal) => json<Rendered>('/application.json', { ...post(form), signal });
 export const download = async (path: string, form: URLSearchParams, signal?: AbortSignal) => (await request(path + (config.locale === 'en_US' ? '' : `?locale=${config.locale}`), { ...post(form), signal, wait: 90000 })).blob();

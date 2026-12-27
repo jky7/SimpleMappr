@@ -34,7 +34,7 @@ curl --fail http://127.0.0.1:8080/_runtime
 - `Tests/fixtures/manifest.json` is the only `minimal-vector-v1` inventory and holds every member hash. Keep the physical and nested cultural paths compatible with `config/shapefiles.yml.sample`.
 - `assets-init` is the only writer of `map-data`; the app mounts it read-only. Missing optional datasets must stay explicit, never silently absent.
 - `AssetInstaller` streams ZIP members (or one bounded raw file), verifies hashes and publishes atomically. Raw-file manifests need identical source and component hashes and byte counts.
-- Never modify installed imagery or checksummed DBFs. Use VRTs instead: `hyp-greyscale.vrt`, `blue-marble.vrt`, `hotspots-2016.vrt`, and an OGR SQL view for WFS `mappr_id`. `RasterOverviews` builds external averaged `.tif.ovr` sidecars for installed relief GeoTIFFs in `assets-init` (`scripts/bootstrap-assets`) without touching the source `.tif` files.
+- Never modify installed imagery or checksummed DBFs. Use VRTs instead: `hyp-greyscale.vrt`, `blue-marble.vrt`, `hotspots-2016.vrt`, and an OGR SQL view for WFS `mappr_id`. `RasterOverviews` builds external averaged `.tif.ovr` sidecars for installed relief GeoTIFFs and `SpatialIndexes` builds external `.qix` spatial index sidecars for installed shapefiles in `assets-init` (`scripts/bootstrap-assets`) without touching the source files.
 - Recreate the managed `assets-init` service when switching profiles; a one-off install doesn't update the provenance that backup checks.
 - `DatasetCredits` owns license notices and `/data-credits`. Ecological credits are mandatory and scaled, independent of legend and watermark. `GeometryExport` contains only user geometry.
 - Layer keys `relief`, `reliefalt`, `reliefgrey` and `reliefgreyalt` are stable. Blue Marble is retired: `SavedMapDocument` drops `blueMarble` on load. Its manifest and rendering helpers, including the Landsat detail path, remain only for provenance.
@@ -47,7 +47,7 @@ curl --fail http://127.0.0.1:8080/_runtime
 - Native polygon opacity goes through the MapScript style parser. Assigning an unknown SWIG property silently does nothing.
 - `RenderedImage` writes GDAL TIFF through an owned temp file because `getBytes()` doesn't support that driver.
 - MapServer selects the first output format of a name. `_loadOutputFormats` removes the built-in one first, or our options are silently ignored.
-- Raster layers skip the vector-only connection and encoding setup and use `RESAMPLE=BILINEAR` so zoomed-out relief draws smoothly from its `.tif.ovr` overviews.
+- Raster layers skip the vector-only connection and encoding setup and use `RESAMPLE=BILINEAR` with `OVERSAMPLE_RATIO=1.2` so zoomed-out relief draws smoothly and quickly from its `.tif.ovr` overviews.
 - `moveLayerUp` changes drawing order, not `layerObj->index`.
 
 ### Detailed relief
@@ -55,7 +55,7 @@ curl --fail http://127.0.0.1:8080/_runtime
 - It is opt-in with `SIMPLEMAPPR_DETAILED_RELIEF=1`. The cutoff is when the preview scale bar ends at ≤200 km, as measured by `PreviewScale` on the native 200 px, three-interval bar. Never treat it as the viewport span.
 - `ReliefTileCache` is the only writer of the disposable `relief-cache` volume. Never give GDAL an unbounded remote source or write detail data into `map-data`. Limits are in [development.md](docs/development.md#detailed-relief-internals).
 - Calibrate tone against low-relief land patches, not the whole image histogram (the 177 km Alps fixture checks the Po plain). Keep blue-green lowlands and brown/cream uplands close to the Natural Earth overview.
-- Clip land polygons to the mosaic's geographic coverage before projecting the mask, or Lambert views lose land. Split clip rectangles at the antimeridian and keep coastline and water holes.
+- Clip land polygons to the mosaic's geographic coverage before projecting the mask on Lambert/polar views (or when `blueMarble` water polygons are needed), or Lambert views lose land. Cylindrical/geographic views use the native `ne_10m_land` shapefile directly as the mask. Split clip rectangles at the antimeridian and keep coastline and water holes.
 - Internal raster and land-mask layers never appear in document state or service capabilities.
 - Relief caches aren't backed up; the feature flag is validated and kept on recovery.
 - Keep WMS normalized bbox, CRS and axis order separate from its default world map, and include the native aspect-adjusted extent.

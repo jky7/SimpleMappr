@@ -195,6 +195,29 @@ final class DetailedReliefTest extends TestCase
         } finally { foreach (glob($directory.'/*') as $path) { unlink($path); }rmdir($directory); }
     }
 
+    public function testCachedTileChecksHeaderSizeTypeAndSymlinks(): void
+    {
+        $directory=sys_get_temp_dir().'/relief-cached-'.bin2hex(random_bytes(8));mkdir($directory);
+        try {
+            $jpeg=$directory.'/0-0-0.jpeg';$png=$directory.'/index-0-0-0.png';
+            $empty=$directory.'/0-0-1.jpeg';$huge=$directory.'/0-0-2.jpeg';$link=$directory.'/0-0-3.jpeg';
+            file_put_contents($jpeg,$this->jpeg());file_put_contents($png,$this->indexPng());
+            file_put_contents($empty,'');file_put_contents($huge,str_repeat("\xff\xd8",ReliefTileCache::MAX_BYTES));
+            symlink($jpeg,$link);
+            self::assertTrue(ReliefTileCache::cachedTile($jpeg,'0-0-0.jpeg'));
+            self::assertTrue(ReliefTileCache::cachedTile($png,'index-0-0-0.png'));
+            self::assertFalse(ReliefTileCache::cachedTile($jpeg,'index-0-0-0.png'));
+            self::assertFalse(ReliefTileCache::cachedTile($png,'0-0-0.jpeg'));
+            self::assertFalse(ReliefTileCache::cachedTile($empty,'0-0-1.jpeg'));
+            self::assertFalse(ReliefTileCache::cachedTile($huge,'0-0-2.jpeg'));
+            self::assertFalse(ReliefTileCache::cachedTile($link,'0-0-3.jpeg'));
+            self::assertFalse(ReliefTileCache::cachedTile($directory.'/missing.jpeg','0-0-4.jpeg'));
+        } finally {
+            foreach (glob($directory.'/*') as $path) { unlink($path); }
+            rmdir($directory);
+        }
+    }
+
     /** A 256x256 palette PNG in the published key's colour order, blank (index 0) until $draw paints it. */
     private function indexPng(?callable $draw=null,?array $palette=null): string
     {
