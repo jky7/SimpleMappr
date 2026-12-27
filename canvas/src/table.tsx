@@ -4,7 +4,7 @@ import { act, useDoc, useStore } from './store';
 import { frameOf, mapping, settled } from './geo';
 import { cells, readRow, readRows, suggestFix } from './coords';
 import { ACCEPT, addLayer, importAny, importText, problems, setLine } from './actions';
-import { reason, StyleButton } from './panel';
+import { reason, StyleButton, TemplateLink } from './panel';
 import { rgb } from './markers';
 import { Btn, FileButton, Menu, cx, useWidth, NARROW } from './ui';
 import { n, num, t } from './i18n';
@@ -96,7 +96,7 @@ export function TableTab() {
         {pinned !== undefined && (() => { const x = items[pinned] as Extract<Item, { type: 'layer' }>, next = items.findIndex((y, i) => i > pinned && y.type === 'layer'); return <LayerHead key={x.l.id} l={x.l} open={x.open} toggle={() => { setShut({ ...shut, [x.l.id]: x.open }); box.current!.scrollTop = tops[pinned]; }} top={Math.min(view.top, next < 0 ? Infinity : tops[next] - HEAD)} />; })()}
       </div>
       {!items.length && <p className="none">{points.length ? t('Nothing matches.') : t('Paste rows from a spreadsheet or drop a file here. Columns: name, latitude, longitude.')}</p>}
-      <div className="acts"><Btn v="ghost" size="s" onClick={() => { const id = addLayer('points'); if (id) setWant({ id, line: -1, col: 0 }); }}><Plus size={15} />{t('Add a layer')}</Btn><FileButton v="ghost" size="s" accept={ACCEPT} onFile={f => void importAny(f)}><Upload size={15} />{t('Import a file')}</FileButton></div>
+      <div className="acts"><Btn v="ghost" size="s" onClick={() => { const id = addLayer('points'); if (id) setWant({ id, line: -1, col: 0 }); }}><Plus size={15} />{t('Add a layer')}</Btn><FileButton v="ghost" size="s" accept={ACCEPT} onFile={f => void importAny(f)}><Upload size={15} />{t('Import a file')}</FileButton><TemplateLink /></div>
     </div>
     <footer>{n(total, '{n} record on the map', '{n} records on the map')}{points.length > 0 && <span>{n(points.length, '{n} layer', '{n} layers')}</span>}</footer></div>;
 }

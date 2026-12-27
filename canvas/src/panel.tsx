@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Check, ChevronDown, ChevronRight, ClipboardPaste, Ellipsis, Eraser, GripVertical, MapPin, PaintBucket, PenTool, Plus, Search, Shapes, Trash2, Upload, X } from 'lucide-react';
+import { AlertTriangle, Check, ChevronDown, ChevronRight, ClipboardPaste, Download, Ellipsis, Eraser, GripVertical, MapPin, PaintBucket, PenTool, Plus, Search, Shapes, Trash2, Upload, X } from 'lucide-react';
 import { act, resetOrigin, setProjection, useDoc, useStore } from './store';
 import { useView } from './render';
 import { BACKGROUNDS, ORIGINS } from './document';
@@ -14,6 +14,8 @@ import { Btn, Choices, ColorPicker, FileButton, Icon, Menu, Pop, Seg, ShapePicke
 import { num, t } from './i18n';
 import type { AreaLayer, Doc, Kind, PointLayer, Row } from './types';
 
+/** A small CSV with the right headings, to fill in and import. */
+export const TemplateLink = () => <a className="btn" data-v="ghost" data-size="s" href={`${config.base}/public/files/template.csv`} download="simplemappr-template.csv"><Download size={15} />{t('Download a template')}</a>;
 export const reason = (r: Row) => r.error === 'pair' ? t('Needs a latitude and a longitude') : r.error === 'number' ? t('Not a coordinate') : Math.abs(r.lat!) > 90 ? t('Latitude {n} is beyond 90', { n: num(r.lat!) }) : t('Longitude {n} is beyond 180', { n: num(r.lon!) });
 
 /* ---- Styles ---- */
@@ -87,7 +89,7 @@ function Section({ kind, title, tip, empty, add }: { kind: Kind; title: string; 
 export function DataTab() {
   const points = useDoc(d => d.points), bad = useView(v => v.badDrawings), regions = useDoc(d => d.regions.length); useRegions(regions > 0);
   return <><Section kind="points" title={t('Points')} tip={t('Add a point layer')} empty={t('Drop a file here, paste rows from a spreadsheet, or press P and click the map.')} add={() => addLayer('points')} />
-    <div className="acts"><FileButton v="ghost" size="s" accept={ACCEPT} onFile={f => void importAny(f)}><Upload size={15} />{t('Import a file')}</FileButton><Btn v="ghost" size="s" onClick={() => act().set({ dialog: 'paste' })}><ClipboardPaste size={15} />{t('Paste data')}</Btn>{points.length > 1 && alike(points) && <Btn v="ghost" size="s" onClick={giveSymbols}><Shapes size={15} />{t('Give each layer its own symbol')}</Btn>}</div>
+    <div className="acts"><FileButton v="ghost" size="s" accept={ACCEPT} onFile={f => void importAny(f)}><Upload size={15} />{t('Import a file')}</FileButton><Btn v="ghost" size="s" onClick={() => act().set({ dialog: 'paste' })}><ClipboardPaste size={15} />{t('Paste data')}</Btn><TemplateLink />{points.length > 1 && alike(points) && <Btn v="ghost" size="s" onClick={giveSymbols}><Shapes size={15} />{t('Give each layer its own symbol')}</Btn>}</div>
     <Section kind="regions" title={t('Shaded regions')} tip={t('Add a region layer')} empty={t('Press R and click a country, state or province.')} add={() => addLayer('regions')} />
     <Section kind="wkt" title={t('Drawings')} tip={t('Add a drawing layer')} empty={t('Press D to outline an area or line on the map.')} add={() => addLayer('wkt')} />
     {bad.map((b, i) => <p key={i} className="bad"><AlertTriangle size={14} /><span>{t('This drawing could not be read')}: <code>{b.slice(0, 90)}</code></span></p>)}</>;

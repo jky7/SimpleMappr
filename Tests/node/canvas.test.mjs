@@ -37,6 +37,10 @@ test('tables are grouped by name in every supported layout',()=>{
  assert.deepEqual(readTable('45.42, -75.69\n43.65, -79.38','Imported'),[{title:'Imported',data:'45.42, -75.69\n43.65, -79.38'}]);
  assert.equal(readTable('Just a sentence, with commas, in it','x'),null);
 });
+test('the downloadable template imports as it is',async()=>{
+ const text=await readFile(path.join(root,'public/files/template.csv'),'utf8');
+ assert.deepEqual(readTable(text,'x'),[{title:'Canis lupus',data:'52.87, -118.08\n44.6, -110.5'},{title:'Canis latrans',data:'39.55, -105.78'}]);
+});
 test('every kind of line ending keeps every row',async()=>{
  const rows=['Wolf,45.5,-73.6','Wolf,46.1,-72','Fox,50.2,-110.4',''],read=end=>readTable(rows.join(end),'x');
  assert.deepEqual(read('\n'),[{title:'Wolf',data:'45.5, -73.6\n46.1, -72'},{title:'Fox',data:'50.2, -110.4'}]);

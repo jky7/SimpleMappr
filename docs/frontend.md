@@ -86,6 +86,8 @@ They share the renderer, the map document and the browser storage, so the same s
 
 The editor's importer (`POST /import`) loads CSV, TSV, WKT, GeoJSON, KML, GeoRSS or a settings file into the editor without saving anything. Files are limited to 5 MiB (2 MB for settings) and the browser's MIME type is ignored. Current input is replaced only after a valid response. The My Maps importer is separate and saves the map privately. Server-side rules are in [import-export.md](import-export.md).
 
+The canvas editor links to a starter spreadsheet, `public/files/template.csv`, next to its import buttons. It is a CSV because the importer does not read `.xlsx`; spreadsheet programs open and save it as is.
+
 ## Standalone pages
 
 Every page except the editor extends `views/base.html`, which provides the small `pages.css` bundle and the simple header. Keep layout in that stylesheet and use the `.page`/`.card` structure; `TemplateTest` fails inline styles or a missing stylesheet.

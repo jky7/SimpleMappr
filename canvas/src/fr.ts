@@ -66,6 +66,7 @@ export const fr: Record<string, string> = {
   'Do': 'Actions',
   'Done': 'Terminé',
   'Double-click to finish': 'Double-cliquez pour finir',
+  'Download a template': 'Télécharger un modèle',
   'Download {name}': 'Télécharger {name}',
   'Download the settings': 'Télécharger les réglages',
   'Drag over the part to export': 'Faites glisser sur la partie à exporter',
