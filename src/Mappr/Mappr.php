@@ -1393,12 +1393,7 @@ abstract class Mappr
                 $layer->metadata->set("gml_geometries", "geometry");
                 $layer->type = $this->shapes[$name]['type'];
                 $layer->status = MS_ON;
-                if ($layer->type === MS_LAYER_RASTER) {
-                    $layer->addProcessing('RESAMPLE=BILINEAR');
-                    $layer->addProcessing('OVERSAMPLE_RATIO=1.2');
-                    // Pooled single-source VRTs change GDAL's overview resampling after the first draw.
-                    if (str_ends_with(strtolower($data), '.vrt')) { $layer->addProcessing('CLOSE_CONNECTION=ALWAYS'); }
-                } else { $layer->setConnectionType(MS_SHAPEFILE, ''); }
+                if ($layer->type !== MS_LAYER_RASTER) { $layer->setConnectionType(MS_SHAPEFILE, ''); }
                 $layer->data = $this->shapes[$name]['path'];
                 $layer->setProjection(self::getProjection($this->default_projection));
                 $layer->template = "template.html";
@@ -1868,50 +1863,6 @@ abstract class Mappr
         }
     }
 
-    /** Swap zoomed-out non-SVG ecoregions renders to the pre-rendered 4320x2160 RGBA GeoTIFF overview. */
-    private function useEcoregionsOverview(): void
-    {
-        if ($this->request->output==='svg' || !in_array('ecoregions',$this->renderLayers,true)) { return; }
-        $layer=$this->map_obj->getLayerByName('ecoregions');
-        if (!$layer || $layer->type!==MS_LAYER_POLYGON || !$layer->data) { return; }
-        $shp=is_file($layer->data)?$layer->data:$layer->data.'.shp';
-        $ovr=\SimpleMappr\VectorOverviews::overviewPath($shp);
-        if (is_link($ovr) || !is_file($ovr)) { return; }
-        $extent=$this->map_obj->extent;
-        $span=abs($extent->maxx-$extent->minx);
-        $degPerPx=($this->map_obj->units===MS_DD?$span:$span/111320.0)/max(1,$this->map_obj->width);
-        if ($degPerPx<360.0/\SimpleMappr\VectorOverviews::WIDTH) { return; }
-        while ($layer->numclasses>0) { $layer->removeClass(0); }
-        $layer->type=MS_LAYER_RASTER;
-        $layer->setConnectionType(MS_RASTER,'');
-        $layer->data=$ovr;
-        $layer->setProjection('EPSG:4326');
-        $layer->clearProcessing();
-        $layer->addProcessing('RESAMPLE=BILINEAR');
-        $layer->addProcessing('OVERSAMPLE_RATIO=1.2');
-    }
-
-    /** On unrotated EPSG:4326 views, route overview rasters through their GDAL bilinear VRTs so MapServer uses fast msDrawGDAL. */
-    private function useFastBilinearRasters(): void
-    {
-        if ($this->map_obj->units!==MS_DD || (float)$this->request->rotation!=0.0) { return; }
-        foreach ($this->renderLayers as $name) {
-            $layer=$this->map_obj->getLayerByName($name);
-            if (!$layer || $layer->type!==MS_LAYER_RASTER || $layer->status===MS_OFF || !$layer->data) { continue; }
-            if (str_ends_with(strtolower($layer->data),'.tif')) {
-                $vrt=\SimpleMappr\RasterOverviews::bilinearVrtPath($layer->data);
-                if (!is_link($vrt) && is_file($vrt)) {
-                    $layer->data=$vrt;
-                    $layer->clearProcessing();
-                    $layer->addProcessing('CLOSE_CONNECTION=ALWAYS');
-                }
-            } elseif (str_ends_with(strtolower($layer->data),'hyp-greyscale.vrt')) {
-                $layer->clearProcessing();
-                $layer->addProcessing('CLOSE_CONNECTION=ALWAYS');
-            }
-        }
-    }
-
     /** Return basemap cache key & metadata when this render can safely reuse/populate a shared RGB basemap. */
     private function basemapCacheContext(): ?array
     {
@@ -2030,9 +1981,7 @@ abstract class Mappr
                 $this->detailedReliefLayers = $hit['detailedReliefLayers'];
                 $cached = ['png' => $hit['png'], 'hide' => $basemap['layers']];
             } else {
-                $this->useEcoregionsOverview();
                 $this->wrapLambertLayers($this->renderLayers,$this->map_obj->getProjection());
-                $this->useFastBilinearRasters();
                 $this->addDetailedRelief($this->renderLayers);
                 if ($basemap !== null && !$this->detailedReliefDegraded && !$this->detailedReliefPending) {
                     $cached = $this->populateBasemapCache($basemap);

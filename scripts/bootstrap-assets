@@ -2,22 +2,18 @@
 <?php
 require dirname(__DIR__).'/src/AssetProfiles.php';
 require dirname(__DIR__).'/src/AssetInstaller.php';
-require dirname(__DIR__).'/src/RasterOverviews.php';
 require dirname(__DIR__).'/src/SpatialIndexes.php';
-require dirname(__DIR__).'/src/VectorOverviews.php';
 try {
     if (count($argv)>2 || !in_array($argv[1] ?? '',['','--check'],true)) { throw new RuntimeException('Usage: scripts/bootstrap-assets [--check]'); }
-    $root=dirname(__DIR__);$profile=SimpleMappr\AssetProfiles::selected();$count=0;$overviews=0;$indexes=0;$vectorOverviews=0;$check=($argv[1] ?? '')==='--check';
+    $root=dirname(__DIR__);$profile=SimpleMappr\AssetProfiles::selected();$count=0;$indexes=0;$retired=0;$check=($argv[1] ?? '')==='--check';
     foreach ($profile['manifests'] as $entry) {
         $manifest=json_decode(file_get_contents($root.'/'.$entry['path']),true,512,JSON_THROW_ON_ERROR);
         $count+=SimpleMappr\AssetInstaller::install($manifest,$entry['cache']?'/var/cache/simplemappr-assets':$root,$root.'/mapserver/maps',$check);
-        $overviews+=SimpleMappr\RasterOverviews::ensure($manifest,$root.'/mapserver/maps',$check);
+        $retired+=SimpleMappr\AssetInstaller::pruneRetiredOverviews($manifest,$root.'/mapserver/maps',$check);
         $indexes+=SimpleMappr\SpatialIndexes::ensure($manifest,$root.'/mapserver/maps',$check);
-        $vectorOverviews+=SimpleMappr\VectorOverviews::ensure($manifest,$root.'/mapserver/maps',$check);
     }
     $extra=[];
-    if ($overviews>0) { $extra[]=$overviews.' raster overviews'; }
     if ($indexes>0) { $extra[]=$indexes.' spatial indexes'; }
-    if ($vectorOverviews>0) { $extra[]=$vectorOverviews.' vector overviews'; }
+    if ($retired>0) { $extra[]='removed '.$retired.' retired overviews'; }
     echo $profile['name'].' verified '.$count.' components'.($extra?' and '.implode(', ',$extra):'')."\n";
 } catch (Throwable $error) { fwrite(STDERR,$error->getMessage()."\n");exit(1); }

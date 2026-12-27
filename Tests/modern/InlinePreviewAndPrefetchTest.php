@@ -125,7 +125,7 @@ final class InlinePreviewAndPrefetchTest extends TestCase
         $req = [
             'width' => 600, 'height' => 300, 'bbox_map' => $bbox,
             'projection' => 'epsg:4326', 'projection_map' => 'epsg:4326',
-            'layers' => ['reliefgrey' => 'on'], 'output' => 'jpg',
+            'layers' => ['reliefgrey' => 'on'], 'output' => 'png',
             'inline_preview' => '1', 'prefer_fast_relief' => '1',
         ];
         // Clear matching tiles if writable so we reliably exercise the cold path.
@@ -148,7 +148,7 @@ final class InlinePreviewAndPrefetchTest extends TestCase
         [$meta1, $img1] = $this->decodeInline($body1);
         self::assertTrue($meta1['detailed_pending'] ?? false);
         self::assertNull($meta1['relief_source']);
-        self::assertStringStartsWith("\xff\xd8", $img1);
+        self::assertStringStartsWith("\x89PNG\r\n\x1a\n", $img1);
 
         // Pass 2 (without prefer_fast_relief): fetches real NASA GIBS tiles and returns full detailed relief.
         $reqFull = $req;
