@@ -85,6 +85,8 @@ class Request
         $attr->zoom_out         = false;
         $attr->download_factor  = 1;
         $attr->file_name        = time();
+        $attr->inline_preview   = false;
+        $attr->prefer_fast_relief = false;
 
         return $attr;
     }
@@ -141,6 +143,8 @@ class Request
         $attr->print_width      = (float)Utility::loadParam('print_width', 0);
         $attr->file_name        = Utility::loadParam('file_name', time());
         $attr->download_token   = Utility::loadParam('download_token', md5(time()));
+        $attr->inline_preview   = (bool)Utility::loadParam('inline_preview', false);
+        $attr->prefer_fast_relief = (bool)Utility::loadParam('prefer_fast_relief', false);
         setcookie("fileDownloadToken", $attr->download_token, time()+3600, "/");
 
         return $attr;

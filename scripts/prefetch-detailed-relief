@@ -1,0 +1,76 @@
+#!/usr/bin/env php
+<?php
+/**
+ * Low-priority background prefetcher for the 1-tile ring surrounding a completed
+ * detailed-relief viewport. Runs at most one instance at a time via a non-blocking
+ * flock so rapid pans never pile up background NASA GIBS fetches.
+ */
+declare(strict_types=1);
+
+require dirname(__DIR__).'/src/DetailedRelief.php';
+require dirname(__DIR__).'/src/ReliefTileCache.php';
+
+use SimpleMappr\DetailedRelief;
+use SimpleMappr\ReliefTileCache;
+
+if (getenv('SIMPLEMAPPR_RELIEF_PREFETCH') === '0' || !DetailedRelief::enabled()) {
+    exit(0);
+}
+if ($argc !== 7) {
+    exit(1);
+}
+for ($i = 1; $i <= 5; $i++) {
+    if (!preg_match('/^-?\d{1,6}$/D', $argv[$i])) {
+        exit(1);
+    }
+}
+$zoom = (int)$argv[1];
+$x0 = (int)$argv[2];
+$x1 = (int)$argv[3];
+$y0 = (int)$argv[4];
+$y1 = (int)$argv[5];
+$sources = array_values(array_intersect(array_unique(explode(',', $argv[6])), ['grey', 'colour']));
+if (!$sources) {
+    exit(1);
+}
+$plan = ['zoom' => $zoom, 'x0' => $x0, 'x1' => $x1, 'y0' => $y0, 'y1' => $y1];
+try {
+    DetailedRelief::validatePlan($plan);
+} catch (Throwable) {
+    exit(1);
+}
+if (($x1 - $x0 + 1) * ($y1 - $y0 + 1) > 120) {
+    exit(0);
+}
+
+$lockDir = '/var/lib/simplemappr';
+if (is_dir($lockDir) && !is_link($lockDir) && is_writable($lockDir)) {
+    $lockPath = $lockDir.'/relief-prefetch.lock';
+} else {
+    $uid = function_exists('posix_geteuid') ? posix_geteuid() : 0;
+    $lockPath = sys_get_temp_dir().'/simplemappr-relief-prefetch-'.$uid.'.lock';
+}
+if (is_link($lockPath)) {
+    exit(0);
+}
+$lock = @fopen($lockPath, 'c');
+if (!$lock) {
+    exit(0);
+}
+if (is_dir($lockDir) && dirname($lockPath) === $lockDir) {
+    $owner = @fileowner($lockDir);
+    if (is_int($owner)) { @chown($lockPath, $owner); }
+}
+if (!flock($lock, LOCK_EX | LOCK_NB)) {
+    fclose($lock);
+    exit(0);
+}
+
+try {
+    (new ReliefTileCache())->fill($plan, DetailedRelief::CACHE, $sources);
+} catch (Throwable) {
+    // Background prefetch is best-effort; never surface errors.
+} finally {
+    flock($lock, LOCK_UN);
+    fclose($lock);
+}

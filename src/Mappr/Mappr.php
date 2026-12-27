@@ -115,7 +115,13 @@ abstract class Mappr
     private array $placeNames = [];
     protected bool $detailedReliefUsed = false;
     protected bool $detailedReliefDegraded = false;
+    protected bool $detailedReliefPending = false;
     protected ?int $detailedReliefZoom = null;
+    protected ?array $detailedReliefPlan = null;
+    /** @var string[] */
+    protected array $detailedReliefSources = [];
+    protected ?string $legendBytes = null;
+    protected ?string $scalebarBytes = null;
     /** Internal layers drawn for each relief layer the request selected, keyed by that layer's name. */
     protected array $detailedReliefLayers = [];
     protected array $renderLayers = [];
@@ -824,7 +830,13 @@ abstract class Mappr
             if (!$this->request->download) {
                 $this->map_obj->legend->status = MS_DEFAULT;
                 $this->legend = $this->map_obj->drawLegend();
-                $this->legend_url = \SimpleMappr\TemporaryImage::write($this->legend, $this->map_obj)['url'];
+                if (!empty($this->request->inline_preview)) {
+                    $this->legendBytes = $this->legend->getBytes();
+                    $mime = str_starts_with($this->legendBytes, "\xff\xd8") ? 'image/jpeg' : 'image/png';
+                    $this->legend_url = 'data:'.$mime.';base64,'.base64_encode($this->legendBytes);
+                } else {
+                    $this->legend_url = \SimpleMappr\TemporaryImage::write($this->legend, $this->map_obj)['url'];
+                }
             }
         }
     }
@@ -855,7 +867,13 @@ abstract class Mappr
         if (!$this->request->download) {
             $this->map_obj->scalebar->status = MS_DEFAULT;
             $this->scale = $this->map_obj->drawScalebar();
-            $this->scalebar_url = \SimpleMappr\TemporaryImage::write($this->scale, $this->map_obj)['url'];
+            if (!empty($this->request->inline_preview)) {
+                $this->scalebarBytes = $this->scale->getBytes();
+                $mime = str_starts_with($this->scalebarBytes, "\xff\xd8") ? 'image/jpeg' : 'image/png';
+                $this->scalebar_url = 'data:'.$mime.';base64,'.base64_encode($this->scalebarBytes);
+            } else {
+                $this->scalebar_url = \SimpleMappr\TemporaryImage::write($this->scale, $this->map_obj)['url'];
+            }
         }
     }
 
@@ -1651,6 +1669,11 @@ abstract class Mappr
         $needGrey=(bool)array_intersect(['reliefgrey','reliefgreyalt'],$bases);
         $colour=in_array('relief',$bases,true);$imagery=in_array('blueMarble',$bases,true);
         $sources=array_merge($needGrey?['grey']:[],$colour?['colour']:[],$imagery?['landsat']:[]);
+        if (!empty($this->request->prefer_fast_relief) && !$this->request->download && !$this->allReliefTilesWarm($plan,$sources)) {
+            // Return the crisp overview immediately so interactive callers can paint first and upgrade to hi-res asynchronously.
+            $this->detailedReliefPending=true;
+            return;
+        }
         $this->detailedRelief=new \SimpleMappr\DetailedRelief();
         $paths=$this->detailedRelief->prepare($plan,$sources);
         if (in_array(null,$paths,true)) { $this->detailedReliefDegraded=true; }
@@ -1718,7 +1741,24 @@ abstract class Mappr
             $this->placeDetailLayers('blueMarble',$detail);
         }
         // Only claim (and credit) the detailed relief when something was actually drawn from it.
-        if ($this->detailedReliefLayers) { $this->detailedReliefUsed=true;$this->detailedReliefZoom=$plan['zoom']; }
+        if ($this->detailedReliefLayers) {
+            $this->detailedReliefUsed=true;
+            $this->detailedReliefZoom=$plan['zoom'];
+            $this->detailedReliefPlan=$plan;
+            $this->detailedReliefSources=$sources;
+        }
+    }
+
+    /** Fast local check whether every required detailed-relief tile for $plan/$sources is already warm on disk. */
+    private function allReliefTilesWarm(array $plan,array $sources): bool
+    {
+        if (!is_dir(\SimpleMappr\DetailedRelief::CACHE) || is_link(\SimpleMappr\DetailedRelief::CACHE)) { return false; }
+        foreach ($sources as $source) {
+            foreach (\SimpleMappr\DetailedRelief::tileNames($plan,$source) as $name) {
+                if (!\SimpleMappr\ReliefTileCache::cachedTile(\SimpleMappr\DetailedRelief::CACHE.'/'.$name,$name)) { return false; }
+            }
+        }
+        return true;
     }
 
     /** A detailed relief raster in EPSG:3857, masked to land and hidden from service capabilities. */
@@ -1994,7 +2034,7 @@ abstract class Mappr
                 $this->wrapLambertLayers($this->renderLayers,$this->map_obj->getProjection());
                 $this->useFastBilinearRasters();
                 $this->addDetailedRelief($this->renderLayers);
-                if ($basemap !== null && !$this->detailedReliefDegraded) {
+                if ($basemap !== null && !$this->detailedReliefDegraded && !$this->detailedReliefPending) {
                     $cached = $this->populateBasemapCache($basemap);
                 }
             }

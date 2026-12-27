@@ -130,7 +130,7 @@ A measured test peaked at 8 workers of up to ~240 MB each. Enable compression at
 Set `SIMPLEMAPPR_DETAILED_RELIEF=1` in `.env` and recreate the app to add detailed terrain to close-up views of the greyscale and colour relief layers. It switches on when the preview's scale bar ends at 200 km or less. Wider views and areas without data keep the normal overview.
 
 - The app downloads public NASA GIBS ASTER elevation tiles (up to ~38 m per pixel, land between 83°S and 83°N). Only tile numbers leave the server, never coordinates, labels or account details.
-- Tiles are cached in the disposable `relief-cache` volume (1 GiB), which is not backed up. A restored deployment downloads them again, so it needs internet access.
+- Tiles are cached in the disposable `relief-cache` volume (1 GiB), which is not backed up. A restored deployment downloads them again, so it needs internet access. After a detailed-relief render completes, a low-priority background job (`scripts/prefetch-detailed-relief`, at most one at a time) warms the surrounding 1-tile ring so nearby pans stay fast; set `SIMPLEMAPPR_RELIEF_PREFETCH=0` to disable it.
 - If tiles can't be fetched within 15 seconds, the render fails with a "temporarily unavailable" error rather than silently showing less detail.
 - Maps using detailed relief credit NASA/METI ASTER and NASA GIBS.
 - SVG output stays vector-only.
