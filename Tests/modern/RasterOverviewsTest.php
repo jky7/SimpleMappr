@@ -41,18 +41,22 @@ final class RasterOverviewsTest extends TestCase
             }
             self::assertFileDoesNotExist($tif.'.ovr');
 
-            // Build creates external .tif.ovr, leaves source .tif untouched, and removes staging dirs.
+            // Build creates external .tif.ovr and .tif.bilin.vrt, leaves source .tif untouched, and removes staging dirs.
             self::assertSame(1, RasterOverviews::ensure($manifest, $root, false));
             self::assertFileExists($tif.'.ovr');
+            self::assertFileExists(RasterOverviews::bilinearVrtPath($tif));
             self::assertSame(0644, fileperms($tif.'.ovr') & 0777);
+            self::assertSame(0644, fileperms(RasterOverviews::bilinearVrtPath($tif)) & 0777);
             self::assertSame($sourceHash, hash_file('sha256', $tif));
             self::assertSame([], glob($root.'/HYP_HR_SR_OB_DR/.ovr-*'));
 
-            // Check and idempotent rebuild both pass without rewriting the .ovr.
+            // Check and idempotent rebuild both pass without rewriting the .ovr or .bilin.vrt.
             $ovrHash = hash_file('sha256', $tif.'.ovr');
+            $vrtHash = hash_file('sha256', RasterOverviews::bilinearVrtPath($tif));
             self::assertSame(1, RasterOverviews::ensure($manifest, $root, true));
             self::assertSame(1, RasterOverviews::ensure($manifest, $root, false));
             self::assertSame($ovrHash, hash_file('sha256', $tif.'.ovr'));
+            self::assertSame($vrtHash, hash_file('sha256', RasterOverviews::bilinearVrtPath($tif)));
 
             // Corrupt overview fails --check, and install rebuilds it cleanly.
             file_put_contents($tif.'.ovr', 'corrupt');
@@ -174,10 +178,18 @@ final class RasterOverviewsTest extends TestCase
             $application = (new Application())->execute();
             $layer = $application->get_map_obj()->getLayerByName('reliefgrey');
             self::assertNotNull($layer);
-            self::assertSame('BILINEAR', $layer->getProcessingKey('RESAMPLE'));
+            // Unrotated EPSG:4326 uses the GDAL bilinear VRT directly so MapServer stays on fast msDrawGDAL.
+            self::assertStringEndsWith('hyp-greyscale.vrt', strtolower($layer->data));
             self::assertSame('ALWAYS', $layer->getProcessingKey('CLOSE_CONNECTION'));
             $second = (new Application())->execute();
             self::assertSame($application->get_image()->getBytes(), $second->get_image()->getBytes(), 'Repeated VRT overview draws must remain deterministic.');
+
+            // Projected views keep MapServer RESAMPLE=BILINEAR alongside GDAL overviews.
+            $_REQUEST['projection'] = 'esri:102009';
+            $projected = (new Application())->execute();
+            $projLayer = $projected->get_map_obj()->getLayerByName('reliefgrey');
+            self::assertNotNull($projLayer);
+            self::assertSame('BILINEAR', $projLayer->getProcessingKey('RESAMPLE'));
         } finally {
             $_REQUEST = $previous;
         }

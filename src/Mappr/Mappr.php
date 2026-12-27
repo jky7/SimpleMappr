@@ -1530,7 +1530,7 @@ abstract class Mappr
         for ($i=0;$i<$this->map_obj->numlayers;$i++) {
             $layer=$this->map_obj->getLayer($i);
             // Labelled layers stay native: OGR recodes text to UTF-8 while their labels declare the source encoding.
-            if (in_array($layer->type,[MS_LAYER_POLYGON,MS_LAYER_LINE],true) && !$layer->labelitem && $layer->connectiontype===MS_SHAPEFILE && $layer->data) { $this->cutAtLambertSeam($layer,(float)$origin[1]); }
+            if (in_array($layer->type,[MS_LAYER_POLYGON,MS_LAYER_LINE],true) && !$layer->labelitem && $layer->connectiontype===MS_SHAPEFILE && $layer->data) { $this->cutAtLambertSeam($layer,(float)$origin[1],$projection); }
         }
         foreach ($layers as $name) {
             $layer=$this->map_obj->getLayerByName($name);
@@ -1542,15 +1542,31 @@ abstract class Mappr
     }
 
     // Lambert without +over wraps longitudes at lon_0+180, so features crossing that meridian would streak across the map unless cut there.
-    private function cutAtLambertSeam(\layerObj $layer,float $center): void
+    // Wrapping in OGRVRTWarpedLayer pre-projects stored cuts to the target Lambert CRS so MapServer skips runtime vertex projection while keeping live and stored cuts byte-identical.
+    private function cutAtLambertSeam(\layerObj $layer,float $center,string $targetProjection): void
     {
         $seam=fmod($center+360,360)-180;
         if (abs($seam)>=180-1e-9) { return; }
         [$west,$east]=[sprintf('%.9F',$seam-1e-7),sprintf('%.9F',$seam+1e-7)];
-        // OGR only accepts a POLYGON region; the slit is longer than any latitude, so it cuts everything.
-        $region="POLYGON((-181 -91,181 -91,181 91,-181 91,-181 -91),($west -90.5,$east -90.5,$east 90.5,$west 90.5,$west -90.5))";
+        // In northern Lambert cones (lat_1+lat_2 > 20), the South Pole maps to infinity so Antarctica wraps around the outside of the map;
+        // clipping at -60°S keeps all six other continents (including Tierra del Fuego at -56°S) while keeping live and stored cuts byte-identical even in SVG.
+        $south=-84;
+        if (preg_match('/\+lat_1=([-+0-9.]+)/',$targetProjection,$l1) && preg_match('/\+lat_2=([-+0-9.]+)/',$targetProjection,$l2) && ((float)$l1[1]+(float)$l2[1])>20) {
+            $south=-60;
+        }
+        // Single C-shaped POLYGON (no libXML MULTIPOLYGON warning) cutting through the seam from $south to +84.5°N;
+        // densify the southern edge every 20° so no long edge projects across northern Lambert views while staying under MapServer's 1024-byte path buffer.
+        $ring=[];
+        for ($lon=-180;$lon<$seam-1;$lon+=20) { $ring[]=$lon.' '.$south; }
+        $ring[]=$west.' '.$south;$ring[]=$west.' 84.5';$ring[]=$east.' 84.5';$ring[]=$east.' '.$south;
+        for ($lon=(int)ceil($seam+1);$lon<=180;$lon+=20) { $ring[]=$lon.' '.$south; }
+        $ring[]='181 '.$south;$ring[]='181 85';$ring[]='-181 85';$ring[]='-181 '.$south;$ring[]=$ring[0];
+        $region='POLYGON(('.implode(',',$ring).'))';
         $path=is_file($layer->data)?$layer->data:$layer->data.'.shp';
-        $xml=new \DOMDocument();$vrt=$xml->appendChild($xml->createElement('OGRVRTDataSource'))->appendChild($xml->createElement('OGRVRTLayer'));
+        $xml=new \DOMDocument();
+        $ds=$xml->appendChild($xml->createElement('OGRVRTDataSource'));
+        $warped=$ds->appendChild($xml->createElement('OGRVRTWarpedLayer'));
+        $vrt=$warped->appendChild($xml->createElement('OGRVRTLayer'));
         $vrt->setAttribute('name','cut');
         $vrt->appendChild($xml->createElement('SrcDataSource'))->appendChild($xml->createTextNode($path));
         $name=pathinfo($path,PATHINFO_FILENAME);$filter=$this->shapes[$layer->name]['filter'] ?? null;
@@ -1560,7 +1576,10 @@ abstract class Mappr
             $vrt->appendChild($xml->createElement('SrcSQL'))->appendChild($xml->createTextNode($sql))->parentNode->setAttribute('dialect','SQLITE');
         } else { $vrt->appendChild($xml->createElement('SrcLayer'))->appendChild($xml->createTextNode($name)); }
         $vrt->appendChild($xml->createElement('SrcRegion',$region))->setAttribute('clip','true');
+        $warped->appendChild($xml->createElement('SrcSRS'))->appendChild($xml->createTextNode('+proj=longlat +datum=WGS84 +no_defs'));
+        $warped->appendChild($xml->createElement('TargetSRS'))->appendChild($xml->createTextNode($targetProjection));
         $connection=$xml->saveXML($xml->documentElement);
+        $layer->setProjection($targetProjection);
         $this->seamCuts ??= new \SimpleMappr\SeamCutStore();
         $stored=$this->seamCuts->path($path,$connection);
         if ($stored!==null) { $layer->data=$stored;return; }
@@ -1627,8 +1646,9 @@ abstract class Mappr
         }
         $plan=\SimpleMappr\DetailedRelief::plan([min($xs),min($ys),max($xs),max($ys)],$width ?? $this->map_obj->width,$height ?? $this->map_obj->height);
         if ($plan===null) { return; }
+        $needGrey=(bool)array_intersect(['reliefgrey','reliefgreyalt'],$bases);
         $colour=in_array('relief',$bases,true);$imagery=in_array('blueMarble',$bases,true);
-        $sources=array_merge(array_intersect(['reliefgrey','reliefgreyalt','relief'],$bases)?['grey']:[],$colour?['index']:[],$imagery?['landsat']:[]);
+        $sources=array_merge($needGrey?['grey']:[],$colour?['colour']:[],$imagery?['landsat']:[]);
         $this->detailedRelief=new \SimpleMappr\DetailedRelief();
         $paths=$this->detailedRelief->prepare($plan,$sources);
         if (in_array(null,$paths,true)) { $this->detailedReliefDegraded=true; }
@@ -1667,13 +1687,9 @@ abstract class Mappr
             for ($band=1;$band<=3;$band++) { $grey->addProcessing('LUT_'.$band.'=0:50,32:50,128:132,144:150,192:225,255:239'); }
             $this->placeDetailLayers($base,[$grey]);
         }
-        if ($colour && $paths['grey']!==null && $paths['index']!==null) {
-            // Elevation tints shaded by the detailed terrain (soft light, then a light multiply), with crisp water on top.
-            $detail=[
-                $this->detailRaster('internal_detailed_tint',$paths['index'],''),
-                $this->detailRaster('internal_detailed_tint_soft',$paths['grey'],'COMPOSITE OPACITY 85 COMPOP "soft-light" END'),
-                $this->detailRaster('internal_detailed_tint_shade',$paths['grey'],'COMPOSITE OPACITY 25 COMPOP "multiply" END'),
-            ];
+        if ($colour && $paths['colour']!==null) {
+            // Pre-composited elevation tints + greyscale shading (soft-light 85% + multiply 25%) in one raster pass, with crisp water on top.
+            $detail=[$this->detailRaster('internal_detailed_colour',$paths['colour'],'')];
             foreach (['lakes'=>MS_LAYER_POLYGON,'rivers'=>MS_LAYER_LINE] as $water=>$type) {
                 if (!isset($this->shapes[$water]['path'])) { continue; }
                 $layer=new \layerObj($this->map_obj);$layer->name='internal_detailed_'.$water;$layer->type=$type;$layer->status=MS_DEFAULT;
@@ -1810,6 +1826,50 @@ abstract class Mappr
         }
     }
 
+    /** Swap zoomed-out non-SVG ecoregions renders to the pre-rendered 4320x2160 RGBA GeoTIFF overview. */
+    private function useEcoregionsOverview(): void
+    {
+        if ($this->request->output==='svg' || !in_array('ecoregions',$this->renderLayers,true)) { return; }
+        $layer=$this->map_obj->getLayerByName('ecoregions');
+        if (!$layer || $layer->type!==MS_LAYER_POLYGON || !$layer->data) { return; }
+        $shp=is_file($layer->data)?$layer->data:$layer->data.'.shp';
+        $ovr=\SimpleMappr\VectorOverviews::overviewPath($shp);
+        if (is_link($ovr) || !is_file($ovr)) { return; }
+        $extent=$this->map_obj->extent;
+        $span=abs($extent->maxx-$extent->minx);
+        $degPerPx=($this->map_obj->units===MS_DD?$span:$span/111320.0)/max(1,$this->map_obj->width);
+        if ($degPerPx<360.0/\SimpleMappr\VectorOverviews::WIDTH) { return; }
+        while ($layer->numclasses>0) { $layer->removeClass(0); }
+        $layer->type=MS_LAYER_RASTER;
+        $layer->setConnectionType(MS_RASTER,'');
+        $layer->data=$ovr;
+        $layer->setProjection('EPSG:4326');
+        $layer->clearProcessing();
+        $layer->addProcessing('RESAMPLE=BILINEAR');
+        $layer->addProcessing('OVERSAMPLE_RATIO=1.2');
+    }
+
+    /** On unrotated EPSG:4326 views, route overview rasters through their GDAL bilinear VRTs so MapServer uses fast msDrawGDAL. */
+    private function useFastBilinearRasters(): void
+    {
+        if ($this->map_obj->units!==MS_DD || (float)$this->request->rotation!=0.0) { return; }
+        foreach ($this->renderLayers as $name) {
+            $layer=$this->map_obj->getLayerByName($name);
+            if (!$layer || $layer->type!==MS_LAYER_RASTER || $layer->status===MS_OFF || !$layer->data) { continue; }
+            if (str_ends_with(strtolower($layer->data),'.tif')) {
+                $vrt=\SimpleMappr\RasterOverviews::bilinearVrtPath($layer->data);
+                if (!is_link($vrt) && is_file($vrt)) {
+                    $layer->data=$vrt;
+                    $layer->clearProcessing();
+                    $layer->addProcessing('CLOSE_CONNECTION=ALWAYS');
+                }
+            } elseif (str_ends_with(strtolower($layer->data),'hyp-greyscale.vrt')) {
+                $layer->clearProcessing();
+                $layer->addProcessing('CLOSE_CONNECTION=ALWAYS');
+            }
+        }
+    }
+
     /**
      * Prepare the output.
      *
@@ -1818,8 +1878,11 @@ abstract class Mappr
     private function _prepareOutput()
     {
         if (isset($this->request->projection)) {
+            $this->map_obj->setConfigOption('GDAL_NUM_THREADS', 'ALL_CPUS');
             $this->_reproject($this->request->projection);
+            $this->useEcoregionsOverview();
             $this->wrapLambertLayers($this->renderLayers,$this->map_obj->getProjection());
+            $this->useFastBilinearRasters();
             $this->addDetailedRelief($this->renderLayers);
             $this->addDataCredits($this->renderLayers);
             $this->_addLegendScalebar();

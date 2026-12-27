@@ -41,7 +41,7 @@ final class RasterOverviews
         return $paths;
     }
 
-    /** Ensure every relief GeoTIFF in the manifest has a valid external .tif.ovr sidecar. */
+    /** Ensure every relief GeoTIFF in the manifest has a valid external .tif.ovr sidecar and bilinear VRT. */
     public static function ensure(array $manifest, string $dataRoot, bool $check): int
     {
         $count = 0;
@@ -53,18 +53,89 @@ final class RasterOverviews
             if (is_link($ovr)) {
                 throw new \RuntimeException('Raster overview cannot be a symlink: '.basename($ovr));
             }
-            if (is_file($ovr) && self::valid($tif, $ovr)) {
+            $vrt = self::bilinearVrtPath($tif);
+            if (is_link($vrt)) {
+                throw new \RuntimeException('Raster bilinear VRT cannot be a symlink: '.basename($vrt));
+            }
+            $ovrValid = is_file($ovr) && self::valid($tif, $ovr);
+            $vrtValid = is_file($vrt) && self::validBilinearVrt($tif, $vrt);
+            if ($ovrValid && $vrtValid) {
                 $count++;
                 continue;
             }
             if ($check) {
-                throw new \RuntimeException((is_file($ovr) ? 'Corrupt' : 'Missing').' raster overview: '.basename($ovr));
+                if (!$ovrValid) {
+                    throw new \RuntimeException((is_file($ovr) ? 'Corrupt' : 'Missing').' raster overview: '.basename($ovr));
+                }
+                throw new \RuntimeException((is_file($vrt) ? 'Corrupt' : 'Missing').' raster bilinear VRT: '.basename($vrt));
             }
             self::sweepStaging(dirname($tif));
-            self::build($tif, $ovr);
+            if (!$ovrValid) { self::build($tif, $ovr); }
+            if (!$vrtValid) { self::buildBilinearVrt($tif, $vrt); }
             $count++;
         }
         return $count;
+    }
+
+    public static function bilinearVrtPath(string $tif): string
+    {
+        return $tif.'.bilin.vrt';
+    }
+
+    /** Build a tiny external GDAL VRT with native bilinear resampling so unrotated WGS84 reads stay on msDrawGDAL. */
+    public static function buildBilinearVrt(string $tif, string $vrt): void
+    {
+        $resolvedTif = realpath($tif);
+        if (is_link($tif) || !is_file($tif) || $resolvedTif === false) {
+            throw new \RuntimeException('Missing or unsafe relief raster: '.basename($tif));
+        }
+        if (is_link($vrt)) {
+            throw new \RuntimeException('Raster bilinear VRT cannot be a symlink: '.basename($vrt));
+        }
+        $directory = dirname($resolvedTif);
+        $stage = $directory.'/.ovr-'.bin2hex(random_bytes(8));
+        if (!mkdir($stage, 0700)) {
+            throw new \RuntimeException('Cannot create overview staging directory.');
+        }
+        try {
+            $base = basename($resolvedTif);
+            $stagedTif = $stage.'/'.$base;
+            if (!symlink($resolvedTif, $stagedTif)) {
+                throw new \RuntimeException('Cannot link relief raster for VRT generation.');
+            }
+            $stagedVrt = $stage.'/'.$base.'.bilin.vrt';
+            self::runCommand(['gdal_translate', '-q', '-of', 'VRT', $stagedTif, $stagedVrt], self::INFO_TIMEOUT_SECONDS, 4096);
+            $xml = @file_get_contents($stagedVrt);
+            if (!is_string($xml) || !str_contains($xml, '<SimpleSource>')) {
+                throw new \RuntimeException('Generated raster bilinear VRT is invalid: '.basename($vrt));
+            }
+            $xml = str_replace('<SimpleSource>', '<SimpleSource resampling="bilinear">', $xml);
+            $xml = preg_replace('/<SourceFilename relativeToVRT="[^"]*">[^<]*<\/SourceFilename>/', '<SourceFilename relativeToVRT="1">'.htmlspecialchars($base, ENT_XML1).'</SourceFilename>', $xml);
+            if (!is_string($xml) || file_put_contents($stagedVrt, $xml) !== strlen($xml)) {
+                throw new \RuntimeException('Cannot write raster bilinear VRT: '.basename($vrt));
+            }
+            $handle = fopen($stagedVrt, 'r+b');
+            if ($handle === false || !fsync($handle) || !fclose($handle) || !chmod($stagedVrt, 0644) || !rename($stagedVrt, $vrt)) {
+                throw new \RuntimeException('Cannot publish raster bilinear VRT: '.basename($vrt));
+            }
+            if (!self::validBilinearVrt($tif, $vrt)) {
+                throw new \RuntimeException('Published raster bilinear VRT failed verification: '.basename($vrt));
+            }
+        } finally {
+            self::removeDirectory($stage);
+        }
+    }
+
+    public static function validBilinearVrt(string $tif, string $vrt): bool
+    {
+        clearstatcache(true, $vrt);
+        if (!is_file($tif) || is_link($vrt) || !is_file($vrt) || !is_readable($vrt)) { return false; }
+        $size = @filesize($vrt);
+        if (!is_int($size) || $size <= 0 || $size > 65536) { return false; }
+        $xml = @file_get_contents($vrt);
+        return is_string($xml)
+            && str_contains($xml, '<SimpleSource resampling="bilinear">')
+            && str_contains($xml, '<SourceFilename relativeToVRT="1">'.htmlspecialchars(basename($tif), ENT_XML1).'</SourceFilename>');
     }
 
     /** Build an external averaged overview sidecar via a private staging directory and publish atomically. */

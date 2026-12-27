@@ -763,7 +763,8 @@ var SimpleMappr = (function($, window, document) {
         });
       }
       self.showSpinner();
-      self.postData($.param(document), {map: document}, function(renderedDocument) {
+      var previewDoc = Object.assign({}, document, {output: self.previewOutput(document.layers)});
+      self.postData($.param(previewDoc), {map: document}, function(renderedDocument) {
         self.loadInputs(self.prepareInputs(renderedDocument));
         self.restorePreviewWidth(renderedDocument.width);
         commitHistory();
@@ -2106,6 +2107,14 @@ var SimpleMappr = (function($, window, document) {
       this.vars.mapOutput.find('.mapper-message-error').remove();
     },
 
+    previewOutput: function(layers) {
+      var relief = ['relief', 'reliefalt', 'reliefgrey', 'reliefgreyalt'];
+      if (layers) {
+        return relief.some(function(name) { return window.SimpleMapprDocument.enabled(layers[name]); }) ? 'jpg' : 'png';
+      }
+      return relief.some(function(name) { return $('#form-mapper input[name="layers[' + name + ']"]').is(':checked'); }) ? 'jpg' : 'png';
+    },
+
     showMap: function(load_data) {
       var self         = this,
           token        = new Date().getTime(),
@@ -2113,7 +2122,7 @@ var SimpleMappr = (function($, window, document) {
 
       self.destroyJcrop();
 
-      $('#output').val('png');        // set the preview and output values
+      $('#output').val(self.previewOutput()); // use fast JPEG for relief previews, PNG for vector maps
       $('#badRecordsWarning').hide();  // hide the bad records warning
       $('#download_token').val(token);
 

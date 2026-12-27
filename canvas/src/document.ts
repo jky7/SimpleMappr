@@ -95,7 +95,12 @@ export function mapForm(d: Doc): URLSearchParams {
   f.set('border_thickness', String(d.thickness));
   return f;
 }
-export function previewForm(d: Doc): URLSearchParams { const f = mapForm(d); f.set('output', 'png'); return f; }
+const RELIEF_PREVIEW_LAYERS = ['relief', 'reliefalt', 'reliefgrey', 'reliefgreyalt'];
+export function previewForm(d: Doc): URLSearchParams {
+  const f = mapForm(d);
+  f.set('output', RELIEF_PREVIEW_LAYERS.some(k => d.on[k]) ? 'jpg' : 'png');
+  return f;
+}
 
 export type Download = { filetype: string; factor: number; name: string };
 /** Between the margins of the page the server makes for Word. */
