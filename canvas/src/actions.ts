@@ -101,7 +101,7 @@ export async function importAny(file: File) {
   const b = new Uint8Array(await file.arrayBuffer()); let s: string;
   if (isZip(b)) {
     const sheet = await readWorkbook(b).catch(() => null);
-    if (sheet === null) toast.error(t('That spreadsheet could not be read'), { description: t('Save the spreadsheet as CSV and try again.') });
+    if (sheet === null) toast.error(t('That file could not be read'), { description: t('Spreadsheets have to be .xlsx or .csv, without a password. Open yours in Excel or Google Sheets, save it as one of those and try again.') });
     else if (!sheet) toast.error(t('Nothing was imported'), { description: t('The spreadsheet is empty.') });
     else await importText(sheet, 'spreadsheet.csv');
     return;
@@ -109,7 +109,7 @@ export async function importAny(file: File) {
   if (b[0] === 0xff && b[1] === 0xfe) s = new TextDecoder('utf-16le').decode(b);
   else if (b[0] === 0xfe && b[1] === 0xff) s = new TextDecoder('utf-16be').decode(b);
   else try { s = new TextDecoder('utf-8', { fatal: true }).decode(b); } catch { s = new TextDecoder('windows-1252').decode(b); }
-  if (s.includes('\0')) { toast.error(t('That is not a text file'), { description: t('Save the spreadsheet as CSV and try again.') }); return; }
+  if (s.includes('\0')) { toast.error(t('That file could not be read'), { description: t('Spreadsheets have to be .xlsx or .csv, without a password. Open yours in Excel or Google Sheets, save it as one of those and try again.') }); return; }
   await importText(s, /\.\w+$/.test(file.name) ? file.name : 'import.txt');
 }
 

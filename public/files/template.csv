@@ -1,4 +1,6 @@
-name,latitude,longitude
-Canis lupus,52.87,-118.08
-Canis lupus,44.6,-110.5
-Canis latrans,39.55,-105.78
+name,latitude,longitude,,notes (this column is not imported)
+Canis lupus,52.87,-118.08,,Replace the example rows with your own. Keep the headings in row 1.
+Canis lupus,44.6,-110.5,,Save as .xlsx or .csv. Old .xls files and files with a password cannot be read.
+Canis latrans,39.55,-105.78,,Use one row per record. Rows with the same name become one layer. A map holds up to 10 layers.
+,,,,Latitude goes from -90 to 90 and longitude from -180 to 180. South and west are negative.
+,,,,Only the first sheet with data is read. The file can be up to 5 MB.
