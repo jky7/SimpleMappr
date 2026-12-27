@@ -3,7 +3,7 @@
   <GeoTransform>-180, 0.01666666666667, 0, 90.00000000000001, 0, -0.01666666666667</GeoTransform>
   <VRTRasterBand dataType="Byte" band="1">
     <ColorInterp>Gray</ColorInterp>
-    <SimpleSource>
+    <SimpleSource resampling="bilinear">
       <SourceFilename relativeToVRT="1">../mapserver/maps/HYP_HR_SR_OB_DR/HYP_HR_SR_OB_DR.tif</SourceFilename>
       <SourceBand>1</SourceBand>
       <SrcRect xOff="0" yOff="0" xSize="21600" ySize="10800" />

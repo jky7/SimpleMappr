@@ -20,6 +20,10 @@ final class DetailedRelief
     private const BLANK_MAX_BYTES = 4096;
     private ?string $directory = null;
     private static ?array $colorIndex = null;
+    private static ?array $tintTableCache = null;
+    /** @var array<int, array<int, int>|null> */
+    private static array $blendLut = [];
+    private static ?string $blankColourPng = null;
 
     public static function enabled(): bool
     {
@@ -57,11 +61,19 @@ final class DetailedRelief
         return $plan;
     }
 
+    public static function colourTileName(string $greyName): string
+    {
+        return 'colour-'.substr($greyName,0,-5).'.png';
+    }
+
     public static function tileNames(array $plan,string $source='grey'): array
     {
         self::validatePlan($plan);$result=[];$count=1<<$plan['zoom'];
-        if (!isset(self::SOURCES[$source])) { throw new \InvalidArgumentException('Unknown relief tile source.'); }
-        ['prefix'=>$prefix,'extension'=>$extension]=self::SOURCES[$source];
+        if ($source==='colour') { $prefix='colour-';$extension='png'; }
+        else {
+            if (!isset(self::SOURCES[$source])) { throw new \InvalidArgumentException('Unknown relief tile source.'); }
+            ['prefix'=>$prefix,'extension'=>$extension]=self::SOURCES[$source];
+        }
         for ($y=$plan['y0'];$y<=$plan['y1'];$y++) {
             for ($x=$plan['x0'];$x<=$plan['x1'];$x++) { $result[$x.','.$y]=$prefix.$plan['zoom'].'-'.(($x%$count+$count)%$count).'-'.$y.'.'.$extension; }
         }
@@ -95,13 +107,94 @@ final class DetailedRelief
     /** Palette index => [r, g, b, alpha]: each elevation band painted with its tint, index 0 (no data) transparent. */
     public static function tintTable(): array
     {
+        if (self::$tintTableCache!==null) { return self::$tintTableCache; }
         $table=[];
         foreach (self::colorIndex() as $index=>$entry) {
             if ($entry['nodata']) { $table[$index]=[0,0,0,0];continue; }
             $high=$entry['high'] ?? $entry['low']+200;
             $table[$index]=[...self::tint(($entry['low']+$high)/2),255];
         }
-        return $table;
+        return self::$tintTableCache=$table;
+    }
+
+    /** Pre-composite one greyscale shaded-relief JPEG and elevation index PNG into an RGBA PNG (soft-light 85% + multiply 25%). */
+    public static function bakeColourTile(string $greyPath,string $indexPath): string
+    {
+        $greyBytes=@file_get_contents($greyPath);
+        $indexBytes=@file_get_contents($indexPath);
+        if (!is_string($greyBytes) || !is_string($indexBytes)) {
+            throw new \RuntimeException('Detailed relief cache contains an invalid tile.',503);
+        }
+        return self::bakeColourTileBytes($greyBytes,$indexBytes);
+    }
+
+    /** Pre-composite raw greyscale JPEG and elevation index PNG bytes into an RGBA PNG under ReliefTileCache::MAX_BYTES. */
+    public static function bakeColourTileBytes(string $greyBytes,string $indexBytes): string
+    {
+        $index=@imagecreatefromstring($indexBytes);
+        if (!$index || imageistruecolor($index)) {
+            if ($index) { imagedestroy($index); }
+            throw new \RuntimeException('Detailed relief cache contains an invalid tile.',503);
+        }
+        if (strlen($indexBytes)<=self::BLANK_MAX_BYTES) {
+            $blank=true;
+            for ($y=0;$y<256 && $blank;$y++) { for ($x=0;$x<256;$x++) { if (imagecolorat($index,$x,$y)!==0) { $blank=false;break; } } }
+            if ($blank) {
+                imagedestroy($index);
+                if (self::$blankColourPng===null) {
+                    $img=imagecreatetruecolor(256,256);
+                    imagealphablending($img,false);imagesavealpha($img,true);
+                    imagefilledrectangle($img,0,0,255,255,imagecolorallocatealpha($img,0,0,0,127));
+                    ob_start();imagepng($img,null,6);self::$blankColourPng=ob_get_clean();
+                    imagedestroy($img);
+                }
+                return self::$blankColourPng;
+            }
+        }
+        $grey=@imagecreatefromstring($greyBytes);
+        if (!$grey) {
+            imagedestroy($index);
+            throw new \RuntimeException('Detailed relief cache contains an invalid tile.',503);
+        }
+        $out=imagecreatetruecolor(256,256);
+        imagealphablending($out,false);imagesavealpha($out,true);
+        $transparent=imagecolorallocatealpha($out,0,0,0,127);
+        $table=self::tintTable();
+        try {
+            for ($y=0;$y<256;$y++) {
+                for ($x=0;$x<256;$x++) {
+                    $idx=imagecolorat($index,$x,$y);
+                    if (!array_key_exists($idx,self::$blendLut)) {
+                        [$tr,$tg,$tb,$ta]=$table[$idx] ?? [0,0,0,0];
+                        if ($ta===0) { self::$blendLut[$idx]=null; }
+                        else {
+                            $row=[];
+                            for ($g=0;$g<256;$g++) {
+                                $s=$g/255.0;$rgb=[];
+                                foreach ([$tr,$tg,$tb] as $c) {
+                                    $d=$c/255.0;
+                                    if ($s<=0.5) { $sl=$d-(1.0-2.0*$s)*$d*(1.0-$d); }
+                                    else { $dd=$d<=0.25?((16.0*$d-12.0)*$d+4.0)*$d:sqrt($d);$sl=$d+(2.0*$s-1.0)*($dd-$d); }
+                                    $b1=$d*0.15+$sl*0.85;
+                                    $b2=$b1*0.75+($b1*$s)*0.25;
+                                    $rgb[]=max(0,min(255,(int)round($b2*255.0)));
+                                }
+                                $row[$g]=($rgb[0]<<16)|($rgb[1]<<8)|$rgb[2];
+                            }
+                            self::$blendLut[$idx]=$row;
+                        }
+                    }
+                    $lutRow=self::$blendLut[$idx];
+                    if ($lutRow===null) { imagesetpixel($out,$x,$y,$transparent);continue; }
+                    imagesetpixel($out,$x,$y,$lutRow[imagecolorat($grey,$x,$y)&0xff]);
+                }
+            }
+            ob_start();imagepng($out,null,6);$png=ob_get_clean();
+            if (strlen($png)>ReliefTileCache::MAX_BYTES) {
+                ob_start();imagepng($out,null,9);$png=ob_get_clean();
+            }
+            return $png;
+        } finally { imagedestroy($grey);imagedestroy($index);imagedestroy($out); }
     }
 
     public static function geographicClips(array $plan): array
@@ -126,7 +219,7 @@ final class DetailedRelief
     {
         self::validatePlan($plan);
         $sources=array_values(array_unique($sources));
-        foreach ($sources as $source) { if (!isset(self::SOURCES[$source])) { throw new \InvalidArgumentException('Unknown relief tile source.'); } }
+        foreach ($sources as $source) { if ($source!=='colour' && !isset(self::SOURCES[$source])) { throw new \InvalidArgumentException('Unknown relief tile source.'); } }
         $deadline=hrtime(true)/1e9+15;
         $required=[];
         foreach ($sources as $source) {
@@ -150,7 +243,9 @@ final class DetailedRelief
         }
         $paths=[];
         foreach ($sources as $source) {
-            $vrt=$source==='index'?self::tintMosaic($plan,$this->directory,$deadline):self::mosaic($plan,$this->directory,$deadline,$source);
+            $vrt=$source==='colour'
+                ? self::colourMosaic($plan,$this->directory,$deadline)
+                : ($source==='index' ? self::tintMosaic($plan,$this->directory,$deadline) : self::mosaic($plan,$this->directory,$deadline,$source));
             $paths[$source]=null;
             if ($vrt===null) { continue; }
             $path=$this->directory.'/'.$source.'.vrt';
@@ -205,13 +300,14 @@ final class DetailedRelief
     }
 
     /** RGBA mosaic of JPEG tiles. Grey relief is opaque; Landsat's black no-data pixels become transparent. */
-    public static function mosaic(array $plan,string $directory,float $deadline,string $source='grey'): ?string
+    public static function mosaic(array $plan,string $directory,float $deadline,string $source='grey',?int &$nonEmptyCount=null,?int &$totalCount=null): ?string
     {
-        $tiles=[];$landsat=$source==='landsat';
-        foreach (self::tileNames($plan,$source) as $position=>$name) {
+        $tiles=[];$landsat=$source==='landsat';$all=self::tileNames($plan,$source);$totalCount=count($all);
+        foreach ($all as $position=>$name) {
             if (hrtime(true)/1e9>=$deadline) { throw new \RuntimeException('Detailed relief timed out. Please retry.',503); }
             if (!self::emptyTile($directory.'/'.$name,$landsat?0:0x585858)) { $tiles[$position]=$name; }
         }
+        $nonEmptyCount=count($tiles);
         if (!$tiles) { return null; }
         $columns=$plan['x1']-$plan['x0']+1;$rows=$plan['y1']-$plan['y0']+1;
         $span=2*self::HALF_WORLD/(1<<$plan['zoom']);$pixel=$span/256;
@@ -230,6 +326,44 @@ final class DetailedRelief
         return $xml.'</VRTDataset>';
     }
 
+    /** RGBA mosaic of pre-composited colour-relief PNG tiles (single MapServer layer instead of 3). */
+    public static function colourMosaic(array $plan,string $directory,float $deadline,?int &$nonEmptyCount=null,?int &$totalCount=null): ?string
+    {
+        $tiles=[];$all=self::tileNames($plan,'colour');$totalCount=count($all);
+        foreach ($all as $position=>$name) {
+            if (hrtime(true)/1e9>=$deadline) { throw new \RuntimeException('Detailed relief timed out. Please retry.',503); }
+            if (!self::emptyColourTile($directory.'/'.$name)) { $tiles[$position]=$name; }
+        }
+        $nonEmptyCount=count($tiles);
+        if (!$tiles) { return null; }
+        $columns=$plan['x1']-$plan['x0']+1;$rows=$plan['y1']-$plan['y0']+1;
+        $span=2*self::HALF_WORLD/(1<<$plan['zoom']);$pixel=$span/256;
+        $left=-self::HALF_WORLD+$plan['x0']*$span;$top=self::HALF_WORLD-$plan['y0']*$span;
+        $xml='<VRTDataset rasterXSize="'.($columns*256).'" rasterYSize="'.($rows*256).'"><SRS>EPSG:3857</SRS><GeoTransform>'.$left.','.$pixel.',0,'.$top.',0,-'.$pixel.'</GeoTransform>';
+        for ($band=1;$band<=4;$band++) {
+            $xml.='<VRTRasterBand dataType="Byte" band="'.$band.'"><ColorInterp>'.['Red','Green','Blue','Alpha'][$band-1].'</ColorInterp>';
+            foreach ($tiles as $position=>$name) {
+                [$x,$y]=array_map('intval',explode(',',$position));
+                $xml.='<SimpleSource><SourceFilename relativeToVRT="1">'.$name.'</SourceFilename><SourceBand>'.$band.'</SourceBand><SrcRect xOff="0" yOff="0" xSize="256" ySize="256"/><DstRect xOff="'.(($x-$plan['x0'])*256).'" yOff="'.(($y-$plan['y0'])*256).'" xSize="256" ySize="256"/></SimpleSource>';
+            }
+            $xml.='</VRTRasterBand>';
+        }
+        return $xml.'</VRTDataset>';
+    }
+
+    /** A pre-composited colour tile with no land: every pixel is fully transparent (alpha 127 in GD). */
+    public static function emptyColourTile(string $path): bool
+    {
+        if (!is_file($path)) { throw new \RuntimeException('Detailed relief cache contains an invalid tile.',503); }
+        if (filesize($path)>self::BLANK_MAX_BYTES) { return false; }
+        $image=@imagecreatefrompng($path);
+        if (!$image) { throw new \RuntimeException('Detailed relief cache contains an invalid tile.',503); }
+        try {
+            for ($y=0;$y<256;$y++) { for ($x=0;$x<256;$x++) { if (((imagecolorat($image,$x,$y)>>24)&0x7f)!==127) { return false; } } }
+            return true;
+        } finally { imagedestroy($image); }
+    }
+
     /** A JPEG tile whose every pixel is the source's blank colour (grey relief's flat sea, Landsat's black). */
     public static function emptyTile(string $path,int $blank=0x585858): bool
     {
@@ -244,13 +378,14 @@ final class DetailedRelief
     }
 
     /** RGBA mosaic of elevation index tiles: GDAL maps each palette index to its tint, so no pixel is touched in PHP. */
-    public static function tintMosaic(array $plan,string $directory,float $deadline): ?string
+    public static function tintMosaic(array $plan,string $directory,float $deadline,?int &$nonEmptyCount=null,?int &$totalCount=null): ?string
     {
-        $tiles=[];
-        foreach (self::tileNames($plan,'index') as $position=>$name) {
+        $tiles=[];$all=self::tileNames($plan,'index');$totalCount=count($all);
+        foreach ($all as $position=>$name) {
             if (hrtime(true)/1e9>=$deadline) { throw new \RuntimeException('Detailed relief timed out. Please retry.',503); }
             if (!self::emptyIndexTile($directory.'/'.$name)) { $tiles[$position]=$name; }
         }
+        $nonEmptyCount=count($tiles);
         if (!$tiles) { return null; }
         $table=self::tintTable();
         $columns=$plan['x1']-$plan['x0']+1;$rows=$plan['y1']-$plan['y0']+1;

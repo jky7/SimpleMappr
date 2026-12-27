@@ -218,6 +218,33 @@ final class DetailedReliefTest extends TestCase
         }
     }
 
+    public function testPreCompositedColourTilesBlendTerrainAndSkipBlankTiles(): void
+    {
+        $directory=sys_get_temp_dir().'/relief-colour-'.bin2hex(random_bytes(8));mkdir($directory);
+        try {
+            file_put_contents($directory.'/1-0-0.jpeg',$this->jpeg());
+            file_put_contents($directory.'/1-1-0.jpeg',$this->jpeg());
+            file_put_contents($directory.'/index-1-0-0.png',$this->indexPng(fn($image)=>imagefilledrectangle($image,0,0,127,255,40)));
+            file_put_contents($directory.'/index-1-1-0.png',$this->indexPng());
+            $landPng=DetailedRelief::bakeColourTile($directory.'/1-0-0.jpeg',$directory.'/index-1-0-0.png');
+            $blankPng=DetailedRelief::bakeColourTile($directory.'/1-1-0.jpeg',$directory.'/index-1-1-0.png');
+            self::assertTrue(ReliefTileCache::validColour($landPng));
+            self::assertTrue(ReliefTileCache::validColour($blankPng));
+            file_put_contents($directory.'/colour-1-0-0.png',$landPng);
+            file_put_contents($directory.'/colour-1-1-0.png',$blankPng);
+            self::assertTrue(ReliefTileCache::cachedTile($directory.'/colour-1-0-0.png','colour-1-0-0.png'));
+            self::assertFalse(DetailedRelief::emptyColourTile($directory.'/colour-1-0-0.png'));
+            self::assertTrue(DetailedRelief::emptyColourTile($directory.'/colour-1-1-0.png'));
+            $plan=['zoom'=>1,'x0'=>0,'x1'=>1,'y0'=>0,'y1'=>0];
+            $vrt=DetailedRelief::colourMosaic($plan,$directory,hrtime(true)/1e9+5);
+            self::assertStringContainsString('colour-1-0-0.png',$vrt);
+            self::assertStringNotContainsString('colour-1-1-0.png',$vrt);
+        } finally {
+            foreach (glob($directory.'/*') as $path) { unlink($path); }
+            rmdir($directory);
+        }
+    }
+
     /** A 256x256 palette PNG in the published key's colour order, blank (index 0) until $draw paints it. */
     private function indexPng(?callable $draw=null,?array $palette=null): string
     {

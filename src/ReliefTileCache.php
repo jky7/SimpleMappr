@@ -5,7 +5,8 @@ class ReliefTileCache
 {
     public const MAX_BYTES=262144;
     public const BUDGET=1073741824;
-    public const MAX_CONCURRENT=16;
+    public const MAX_CONCURRENT=32;
+    private const TILE_PATTERN='/^(?:(?:landsat-)?(?:[0-9]|1[0-2])-[0-9]+-[0-9]+\.jpeg|(?:index|colour)-(?:[0-9]|1[0-2])-[0-9]+-[0-9]+\.png)$/D';
 
     /** Fast check for an already-published cache file (validated before atomic rename in publish). */
     public static function cachedTile(string $path,string $name): bool
@@ -15,7 +16,7 @@ class ReliefTileCache
         if (!is_int($size) || $size<=0 || $size>self::MAX_BYTES) { return false; }
         $header=@file_get_contents($path,false,null,0,8);
         if ($header===false) { return false; }
-        return str_starts_with($name,'index-')
+        return str_ends_with($name,'.png')
             ? str_starts_with($header,"\x89PNG\r\n\x1a\n")
             : str_starts_with($header,"\xff\xd8");
     }
@@ -24,9 +25,27 @@ class ReliefTileCache
     {
         DetailedRelief::validatePlan($plan);$deadline=hrtime(true)/1e9+14.5;
         if (!is_dir($directory) || is_link($directory)) { throw new \RuntimeException('Relief cache is unavailable.'); }
+        $wantColour=in_array('colour',$sources,true);
+        $remoteSources=[];
+        foreach (array_unique($sources) as $source) {
+            if ($source==='colour') { $remoteSources['grey']=true;$remoteSources['index']=true; }
+            else { $remoteSources[$source]=true; }
+        }
         $names=[];
-        foreach (array_unique($sources) as $source) { array_push($names,...array_values(DetailedRelief::tileNames($plan,$source))); }
-        $names=array_values(array_unique($names));$missing=[];$staleBefore=time()-3600;
+        foreach (array_keys($remoteSources) as $source) { array_push($names,...array_values(DetailedRelief::tileNames($plan,$source))); }
+        $names=array_values(array_unique($names));
+        $protected=$names;
+        $colourPairs=[];
+        if ($wantColour) {
+            $greyTiles=DetailedRelief::tileNames($plan,'grey');
+            $indexTiles=DetailedRelief::tileNames($plan,'index');
+            foreach ($greyTiles as $pos=>$greyName) {
+                $colourName=DetailedRelief::colourTileName($greyName);
+                $protected[]=$colourName;
+                $colourPairs[$colourName]=[$greyName,$indexTiles[$pos]];
+            }
+        }
+        $missing=[];$staleBefore=time()-3600;
         foreach ($names as $name) {
             $path=$directory.'/'.$name;
             if (self::cachedTile($path,$name)) {
@@ -36,7 +55,59 @@ class ReliefTileCache
             }
         }
         // Network downloads run without holding the cache lock so concurrent pan/zoom requests do not serialize.
-        $this->download($missing,$directory,$names,$deadline);
+        $this->download($missing,$directory,$protected,$deadline);
+        if ($wantColour) {
+            $toBake=[];
+            foreach ($colourPairs as $colourName=>[$greyName,$indexName]) {
+                $colourPath=$directory.'/'.$colourName;
+                if (self::cachedTile($colourPath,$colourName)) {
+                    if ((@filemtime($colourPath) ?: 0)<$staleBefore) { @touch($colourPath); }
+                    continue;
+                }
+                $toBake[$colourName]=[$greyName,$indexName];
+            }
+            if ($toBake) {
+                // Read input grey/index bytes under a brief shared lock so concurrent eviction cannot drop them mid-bake.
+                $inputs=$this->readPairsLocked($directory,$toBake,$deadline);
+                $baked=[];
+                foreach ($inputs as $colourName=>[$greyBytes,$indexBytes]) {
+                    if (hrtime(true)/1e9>=$deadline) { throw new \RuntimeException('Relief download timed out.'); }
+                    $baked[$colourName]=DetailedRelief::bakeColourTileBytes($greyBytes,$indexBytes);
+                    if (count($baked)>=32) {
+                        $this->publishBatch($directory,$baked,$protected,$deadline);
+                        $baked=[];
+                    }
+                }
+                if ($baked) { $this->publishBatch($directory,$baked,$protected,$deadline); }
+            }
+        }
+    }
+
+    /** @return array<string, array{0: string, 1: string}> */
+    private function readPairsLocked(string $directory,array $pairs,float $deadline): array
+    {
+        $lockPath=$directory.'/.lock';
+        $lock=@fopen($lockPath,'r');
+        if (!$lock) {
+            $lock=@fopen($lockPath,'c');
+            if (!$lock) { throw new \RuntimeException('Relief cache is unavailable.'); }
+            $owner=@fileowner($directory);
+            if (is_int($owner)) { @chown($lockPath,$owner); }
+        }
+        try {
+            while (!flock($lock,LOCK_SH|LOCK_NB)) {
+                if (hrtime(true)/1e9>=$deadline) { throw new \RuntimeException('Relief cache is busy.'); }
+                usleep(10000);
+            }
+            $result=[];
+            foreach ($pairs as $colourName=>[$greyName,$indexName]) {
+                $greyBytes=@file_get_contents($directory.'/'.$greyName);
+                $indexBytes=@file_get_contents($directory.'/'.$indexName);
+                if (!is_string($greyBytes) || !is_string($indexBytes)) { throw new \RuntimeException('Relief cache changed during bake.'); }
+                $result[$colourName]=[$greyBytes,$indexBytes];
+            }
+            return $result;
+        } finally { flock($lock,LOCK_UN);fclose($lock); }
     }
 
     public static function valid(string $bytes): bool
@@ -52,7 +123,17 @@ class ReliefTileCache
     /** Validate a tile by the kind its name says it is. */
     public static function validTile(string $name,string $bytes): bool
     {
-        return str_starts_with($name,'index-')?self::validIndex($bytes):self::valid($bytes);
+        if (str_starts_with($name,'index-')) { return self::validIndex($bytes); }
+        if (str_starts_with($name,'colour-')) { return self::validColour($bytes); }
+        return self::valid($bytes);
+    }
+
+    /** A pre-composited 256x256 RGBA colour-relief tile baked from grey + index tiles. */
+    public static function validColour(string $bytes): bool
+    {
+        if (strlen($bytes)>self::MAX_BYTES || !str_starts_with($bytes,"\x89PNG\r\n\x1a\n")) { return false; }
+        $size=@getimagesizefromstring($bytes);
+        return $size && $size[0]===256 && $size[1]===256 && $size[2]===IMAGETYPE_PNG;
     }
 
     /**
@@ -68,13 +149,13 @@ class ReliefTileCache
         if (!$image) { return false; }
         try {
             if (imageistruecolor($image) || imagecolorstotal($image)!==256) { return false; }
-            $blank=true;
-            for ($y=0;$y<256 && $blank;$y++) { for ($x=0;$x<256;$x++) { if (imagecolorat($image,$x,$y)!==0) { $blank=false;break; } } }
-            if ($blank) { return true; }
+            $matchesKey=true;
             foreach (DetailedRelief::colorIndex() as $index=>$entry) {
                 $colour=imagecolorsforindex($image,$index);
-                if ([$colour['red'],$colour['green'],$colour['blue']]!==$entry['rgb']) { return false; }
+                if ([$colour['red'],$colour['green'],$colour['blue']]!==$entry['rgb']) { $matchesKey=false;break; }
             }
+            if ($matchesKey) { return true; }
+            for ($y=0;$y<256;$y++) { for ($x=0;$x<256;$x++) { if (imagecolorat($image,$x,$y)!==0) { return false; } } }
             return true;
         } finally { imagedestroy($image); }
     }
@@ -138,7 +219,7 @@ class ReliefTileCache
             }
             $incoming=0;
             foreach ($tiles as $name=>$bytes) {
-                if (!preg_match('/^(?:(?:landsat-)?(?:[0-9]|1[0-2])-[0-9]+-[0-9]+\.jpeg|index-(?:[0-9]|1[0-2])-[0-9]+-[0-9]+\.png)$/D',$name)) { throw new \InvalidArgumentException('Invalid relief tile.'); }
+                if (!preg_match(self::TILE_PATTERN,$name) || strlen($bytes)===0 || strlen($bytes)>self::MAX_BYTES) { throw new \InvalidArgumentException('Invalid relief tile.'); }
                 $incoming+=strlen($bytes);
             }
             $this->pruneFor($directory,$incoming,$protected);
@@ -155,7 +236,7 @@ class ReliefTileCache
 
     public function publish(string $directory,string $name,string $bytes,array $protected): void
     {
-        if (!preg_match('/^(?:(?:landsat-)?(?:[0-9]|1[0-2])-[0-9]+-[0-9]+\.jpeg|index-(?:[0-9]|1[0-2])-[0-9]+-[0-9]+\.png)$/D',$name) || !self::validTile($name,$bytes)) { throw new \InvalidArgumentException('Invalid relief tile.'); }
+        if (!preg_match(self::TILE_PATTERN,$name) || !self::validTile($name,$bytes)) { throw new \InvalidArgumentException('Invalid relief tile.'); }
         $this->pruneFor($directory,strlen($bytes),$protected);
         $owner=@fileowner($directory);
         $temporary=$directory.'/.partial-'.bin2hex(random_bytes(16));
