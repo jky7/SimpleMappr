@@ -121,7 +121,8 @@ A measured test peaked at 8 workers of up to ~240 MB each. Enable compression at
 
 - Content-hashed assets under `/public/build/` are cached for a year; images under `/public/images/` for a day.
 - Guests may reuse `/about` and `/data-credits` for five minutes. Signed-in pages are never cached.
-- Map previews are cached for 24 hours in the disposable `render-cache` volume (256 MiB). Responses carry `X-Render-Cache: hit|miss`. Set `SIMPLEMAPPR_RENDER_CACHE=0` to turn it off. Downloads are never cached, and the cache is not backed up.
+- Map previews are cached for 7 days in the disposable `render-cache` volume (512 MiB). Responses carry `X-Render-Cache: hit|miss`. Rendered basemap layers (without user overlays) are also cached for 7 days in `/var/cache/simplemappr-render/basemaps` (512 MiB, `X-Basemap-Cache: hit`) so users plotting points or regions on a shared basemap reuse it. Set `SIMPLEMAPPR_RENDER_CACHE=0` to turn both off. Downloads are never cached in the preview cache, and the caches are not backed up.
+- After `scripts/deploy` passes its HTTP checks, `scripts/warm-cache` runs sequentially at low priority (`nice -n 15`) in the background to pre-populate the seam, basemap and preview caches for default views.
 - Map layers cut for Lambert projections are kept in the disposable `seam-cache` volume (1 GiB), which is not backed up. The first ecoregions map at a new Lambert centre takes about 10 seconds; later ones are quick.
 
 ## Detailed relief

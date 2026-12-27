@@ -68,8 +68,11 @@ class Application extends Mappr
             header('X-Render-Cache: hit');
             return json_encode(\SimpleMappr\RenderCache::materialize($key, $entry));
         }
-        $application = (new static())->execute();
+        $application = (new static())->set_basemapCache(new \SimpleMappr\BasemapCache())->execute();
         $body = $application->createOutput();
+        if ($application->get_basemapCacheHit()) {
+            header('X-Basemap-Cache: hit');
+        }
         // A relief render that fell back to the overview must not be remembered as the answer.
         if ($key !== null && !$application->detailedReliefDegraded) {
             \SimpleMappr\RenderCache::store($key, json_decode($body, true));

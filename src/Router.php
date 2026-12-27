@@ -223,7 +223,7 @@ class Router
             //headers are set in Mappr\Formats\Docx class
             Session::selectLocale();
             $klass = $this->_klass("Mappr\Formats\Docx");
-            return $klass->execute()->createOutput();
+            return $klass->set_basemapCache(new BasemapCache())->execute()->createOutput();
         });
 
         $router->get('/feedback', function () {
@@ -330,7 +330,7 @@ class Router
             $record = Controller\Share::loadToken($token);
             if (!$record) { throw new HttpException(404, 'Share not found.'); }
             Header::setHeader($ext); $this->_privateHeaders();
-            return (new \SimpleMappr\Mappr\Application\Map($record, $ext))->execute()->createOutput();
+            return (new \SimpleMappr\Mappr\Application\Map($record, $ext))->set_basemapCache(new BasemapCache())->execute()->createOutput();
         });
 
         $router->get('/openapi.json', function () {
@@ -356,7 +356,7 @@ class Router
             //headers set in Mappr\Pptx class
             Session::selectLocale();
             $klass = $this->_klass("Mappr\Formats\Pptx");
-            return $klass->execute()->createOutput();
+            return $klass->set_basemapCache(new BasemapCache())->execute()->createOutput();
         });
 
         $router->post('/query', function () {
@@ -511,7 +511,7 @@ class Router
         $record = $user ? Controller\Map::loadOwned($id, (int)$user->uid) : null;
         if (!$record) { throw new HttpException(404, 'Map not found.'); }
         Header::setHeader($extension); $this->_privateHeaders();
-        return (new \SimpleMappr\Mappr\Application\Map($record, $extension))->execute()->createOutput();
+        return (new \SimpleMappr\Mappr\Application\Map($record, $extension))->set_basemapCache(new BasemapCache())->execute()->createOutput();
     }
 
     /**

@@ -10,8 +10,8 @@ namespace SimpleMappr;
 final class RenderCache
 {
     private const DIRECTORY = '/var/cache/simplemappr-render';
-    private const LIFETIME = 86400;
-    private const BUDGET = 268435456;
+    private const LIFETIME = 604800; // 7 days; version() invalidates automatically on code/data/config changes.
+    private const BUDGET = 536870912; // 512 MiB
     private const FIELDS = ['mapOutputImage', 'legend_url', 'scalebar_url'];
 
     public static function enabled(): bool
@@ -55,19 +55,26 @@ final class RenderCache
         try {
             $files = [];
             $directory = dirname(self::path($key));
-            if (!is_dir($directory) && !mkdir($directory, 0700, true) && !is_dir($directory)) { return; }
+            $owner = @fileowner(self::DIRECTORY);
+            if (!is_dir($directory)) {
+                if (!mkdir($directory, 0700, true) && !is_dir($directory)) { return; }
+                if (is_int($owner)) { @chown($directory, $owner); }
+            }
             foreach (self::FIELDS as $field) {
                 if (empty($output[$field])) { continue; }
                 $source = TemporaryImage::written()[$output[$field]] ?? null;
                 $extension = $source === null ? '' : strtolower(pathinfo($source, PATHINFO_EXTENSION));
                 if (!in_array($extension, ['png', 'jpg'], true)) { return; }
                 $target = self::path($key).'.'.$field.'.'.$extension;
-                if (!copy($source, $target.'.tmp') || !rename($target.'.tmp', $target)) { return; }
+                if (!copy($source, $target.'.tmp')) { return; }
+                if (is_int($owner)) { @chown($target.'.tmp', $owner); }
+                if (!rename($target.'.tmp', $target)) { return; }
                 $files[$field] = $extension;
                 $output[$field] = null;
             }
             $meta = self::path($key).'.json';
             file_put_contents($meta.'.tmp', json_encode(['created' => time(), 'output' => $output, 'files' => $files]));
+            if (is_int($owner)) { @chown($meta.'.tmp', $owner); }
             rename($meta.'.tmp', $meta);
             self::trim();
         } catch (\Throwable $e) {
@@ -78,8 +85,12 @@ final class RenderCache
     /** Keep the cache under its byte budget, dropping the least recently used entries first. */
     public static function trim(): void
     {
-        $lock = fopen(self::DIRECTORY.'/.trim', 'c+');
-        if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) { return; }
+        $lockPath = self::DIRECTORY.'/.trim';
+        $owner = @fileowner(self::DIRECTORY);
+        $lock = fopen($lockPath, 'c+');
+        if (!$lock) { return; }
+        if (is_int($owner)) { @chown($lockPath, $owner); }
+        if (!flock($lock, LOCK_EX | LOCK_NB)) { fclose($lock); return; }
         if ((int)stream_get_contents($lock) > time() - 60) { fclose($lock); return; }
         ftruncate($lock, 0); rewind($lock); fwrite($lock, (string)time());
         $files = [];
@@ -105,7 +116,7 @@ final class RenderCache
     }
 
     /** Changes with the code, configuration, datasets and feature flags that shape a render. */
-    private static function version(): string
+    public static function version(): string
     {
         static $version = null;
         if ($version !== null) { return $version; }

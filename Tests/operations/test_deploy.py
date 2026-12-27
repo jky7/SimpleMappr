@@ -110,6 +110,7 @@ class DeployTest(unittest.TestCase):
         self.assertEqual(len(backups), 1)
         self.assertEqual(stat.S_IMODE(backups[0].stat().st_mode), 0o600)
         self.assertIn(self.first, backups[0].read_text())
+        self.assertTrue([call for call in self.calls() if 'warm-cache' in call], 'deploy warms caches after smoke passes')
 
     def test_change_without_templates_recreates_the_app_without_a_stop(self):
         self.push('two')
@@ -132,6 +133,7 @@ class DeployTest(unittest.TestCase):
         self.assertIn('Rolling back', result.stdout)
         self.assertEqual(self.image(), "SIMPLEMAPPR_IMAGE='simplemappr-detailed:%s'" % self.first)
         self.assertEqual(len([call for call in self.calls() if call.startswith('compose up')]), 2)
+        self.assertFalse([call for call in self.calls() if 'warm-cache' in call], 'rollback does not run warmer')
 
     def test_unhealthy_start_also_rolls_back(self):
         new = self.push('two')
@@ -152,6 +154,7 @@ class DeployTest(unittest.TestCase):
         self.assertIn('Dry run complete', result.stdout)
         self.assertEqual(self.env_file.read_text(), before)
         self.assertFalse([call for call in self.calls() if call.split()[:2] in (['compose', 'stop'], ['compose', 'up'], ['compose', 'run'])])
+        self.assertFalse([call for call in self.calls() if 'warm-cache' in call])
         self.assertTrue([call for call in self.calls() if call.startswith('compose build')])
 
     def test_uncommitted_changes_and_unknown_options_are_refused(self):

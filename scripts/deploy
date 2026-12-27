@@ -157,6 +157,7 @@ swap_to() {
 if swap_to "$image" && smoke; then
     step "Deployed $image"
     if [ -n "$old_commit" ] && [ "$old_commit" != "$new" ]; then git log --oneline --no-decorate "$old_commit..HEAD"; fi
+    docker compose exec -d -u www-data app nice -n 15 php scripts/warm-cache --quiet >/dev/null 2>&1 || true
     exit 0
 fi
 

@@ -1,0 +1,173 @@
+#!/usr/bin/env php
+<?php
+/**
+ * Warm SeamCutStore, BasemapCache and RenderCache sequentially for default views
+ * across installed projections and common backgrounds. Designed to run at low
+ * priority after a deploy without interfering with live user requests.
+ */
+declare(strict_types=1);
+
+$root = dirname(__DIR__);
+require_once $root.'/config/defaults.php';
+require_once $root.'/vendor/autoload.php';
+
+use SimpleMappr\Mappr\Mappr;
+
+if (getenv('SIMPLEMAPPR_RENDER_CACHE') === '0') {
+    exit(0);
+}
+
+$baseUrl = 'http://127.0.0.1';
+$delayMs = 50;
+$quiet = false;
+foreach (array_slice($argv, 1) as $arg) {
+    if (str_starts_with($arg, '--url=')) {
+        $baseUrl = rtrim(substr($arg, 6), '/');
+    } elseif (str_starts_with($arg, '--delay=')) {
+        $delayMs = max(0, (int)substr($arg, 8));
+    } elseif ($arg === '-q' || $arg === '--quiet') {
+        $quiet = true;
+    } elseif ($arg === '-h' || $arg === '--help') {
+        fwrite(STDOUT, "Usage: scripts/warm-cache [--url=http://127.0.0.1] [--delay=50] [--quiet]\n");
+        exit(0);
+    }
+}
+
+$lockDir = '/var/cache/simplemappr-render';
+$lockHandle = null;
+if (is_dir($lockDir) && is_writable($lockDir) && !is_link($lockDir)) {
+    $lockPath = $lockDir.'/.warm.lock';
+    $owner = @fileowner($lockDir);
+    $lockHandle = @fopen($lockPath, 'c+');
+    if ($lockHandle) {
+        if (is_int($owner)) { @chown($lockPath, $owner); }
+        if (!flock($lockHandle, LOCK_EX | LOCK_NB)) {
+            fclose($lockHandle);
+            exit(0);
+        }
+    }
+}
+
+try {
+    $shapes = Mappr::getShapefileConfig();
+    $installed = array_keys($shapes);
+    $has = static fn(string $layer): bool => isset($shapes[$layer]);
+    $ordered = static function (array $layers) use ($installed): array {
+        $wanted = array_flip($layers);
+        return array_values(array_filter($installed, static fn(string $k): bool => isset($wanted[$k])));
+    };
+
+    $lambertOrigins = [
+        'esri:102009' => '-96',
+        'esri:102015' => '-60',
+        'esri:102014' => '10',
+        'esri:102012' => '105',
+        'esri:102024' => '25',
+        'epsg:3112'   => '134',
+    ];
+    $reliefLayers = ['relief', 'reliefalt', 'reliefgrey', 'reliefgreyalt'];
+    $jobs = [];
+    $addJob = static function (string $projection, string $origin, array $layers) use (&$jobs, $ordered, $reliefLayers): void {
+        $layers = $ordered($layers);
+        if (!$layers) { return; }
+        $isRelief = (bool)array_intersect($layers, $reliefLayers);
+        $jobs[] = [
+            'projection' => $projection,
+            'origin' => $origin,
+            'layers' => $layers,
+            'output' => $isRelief ? 'jpg' : 'png',
+        ];
+    };
+
+    // 1. All 6 Lambert projections: default outlines, relief, and common line/polygon layers (warms SeamCutStore + BasemapCache + RenderCache).
+    foreach ($lambertOrigins as $proj => $origin) {
+        $addJob($proj, $origin, ['countries']);
+        if ($has('relief')) { $addJob($proj, $origin, ['countries', 'relief']); }
+        $extras = array_values(array_filter(['countries', 'stateprovinces', 'lakes', 'rivers', 'conservation'], $has));
+        if (count($extras) > 1) { $addJob($proj, $origin, $extras); }
+    }
+
+    // 2. Global and polar projections across common backgrounds.
+    foreach (['epsg:4326', 'epsg:54030', 'epsg:3395', 'epsg:102017', 'epsg:102019'] as $proj) {
+        $addJob($proj, '', ['countries']);
+        if ($has('relief')) { $addJob($proj, '', ['countries', 'relief']); }
+        if ($has('reliefgrey')) { $addJob($proj, '', ['countries', 'reliefgrey']); }
+        if (in_array($proj, ['epsg:4326', 'epsg:54030'], true)) {
+            if ($has('reliefalt')) { $addJob($proj, '', ['countries', 'reliefalt']); }
+            if ($has('ecoregions')) { $addJob($proj, '', ['ecoregions']); }
+            if ($has('conservation')) { $addJob($proj, '', ['countries', 'conservation']); }
+        }
+    }
+
+    $endpoint = $baseUrl.'/application.json';
+    $ok = 0;
+    $failed = 0;
+    $start = microtime(true);
+
+    foreach ($jobs as $job) {
+        $params = [
+            'gridspace' => '',
+            'projection' => $job['projection'],
+            'projection_map' => 'epsg:4326',
+            'origin' => $job['origin'],
+            'origin_map' => '',
+            'bbox_map' => '-180,-90,180,90',
+            'rotation' => '0',
+            'width' => '900',
+            'height' => '450',
+            'border_thickness' => '1.25',
+            'output' => $job['output'],
+        ];
+        foreach ($job['layers'] as $layer) {
+            $params['layers'][$layer] = 'on';
+        }
+        $body = http_build_query($params);
+
+        $status = 0;
+        if (function_exists('curl_init')) {
+            $ch = curl_init($endpoint);
+            curl_setopt_array($ch, [
+                CURLOPT_POST => true,
+                CURLOPT_POSTFIELDS => $body,
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_CONNECTTIMEOUT => 5,
+                CURLOPT_TIMEOUT => 30,
+                CURLOPT_HTTPHEADER => ['Content-Type: application/x-www-form-urlencoded'],
+            ]);
+            $response = curl_exec($ch);
+            $status = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            curl_close($ch);
+        } else {
+            $context = stream_context_create([
+                'http' => [
+                    'method' => 'POST',
+                    'header' => "Content-Type: application/x-www-form-urlencoded\r\n",
+                    'content' => $body,
+                    'timeout' => 30,
+                    'ignore_errors' => true,
+                ],
+            ]);
+            $response = @file_get_contents($endpoint, false, $context);
+            foreach ($http_response_header ?? [] as $line) {
+                if (preg_match('#^HTTP/\S+\s+(\d{3})#', $line, $m)) { $status = (int)$m[1]; }
+            }
+        }
+
+        if ($status === 200 && is_string($response) && str_contains($response, 'mapOutputImage')) {
+            $ok++;
+        } else {
+            $failed++;
+        }
+        if ($delayMs > 0) { usleep($delayMs * 1000); }
+    }
+
+    if (!$quiet) {
+        $elapsed = round(microtime(true) - $start, 2);
+        fwrite(STDOUT, sprintf("warm-cache: %d ok, %d failed in %.2fs\n", $ok, $failed, $elapsed));
+    }
+} finally {
+    if ($lockHandle) {
+        flock($lockHandle, LOCK_UN);
+        fclose($lockHandle);
+    }
+}
