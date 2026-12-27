@@ -108,6 +108,8 @@ abstract class Mappr
     private ?\SimpleMappr\DetailedRelief $detailedRelief = null;
     private ?\SimpleMappr\WrappedRasterSource $wrappedRasterSource = null;
     private ?\SimpleMappr\SeamCutStore $seamCuts = null;
+    protected ?\SimpleMappr\BasemapCache $basemapCache = null;
+    protected bool $basemapCacheHit = false;
 
     /** @var \SimpleMappr\PlaceNames[] */
     private array $placeNames = [];
@@ -1530,11 +1532,11 @@ abstract class Mappr
         for ($i=0;$i<$this->map_obj->numlayers;$i++) {
             $layer=$this->map_obj->getLayer($i);
             // Labelled layers stay native: OGR recodes text to UTF-8 while their labels declare the source encoding.
-            if (in_array($layer->type,[MS_LAYER_POLYGON,MS_LAYER_LINE],true) && !$layer->labelitem && $layer->connectiontype===MS_SHAPEFILE && $layer->data) { $this->cutAtLambertSeam($layer,(float)$origin[1],$projection); }
+            if ($layer->status!==MS_OFF && in_array($layer->type,[MS_LAYER_POLYGON,MS_LAYER_LINE],true) && !$layer->labelitem && $layer->connectiontype===MS_SHAPEFILE && $layer->data) { $this->cutAtLambertSeam($layer,(float)$origin[1],$projection); }
         }
         foreach ($layers as $name) {
             $layer=$this->map_obj->getLayerByName($name);
-            if (!$layer || $layer->type!==MS_LAYER_RASTER) { continue; }
+            if (!$layer || $layer->status===MS_OFF || $layer->type!==MS_LAYER_RASTER) { continue; }
             $this->wrappedRasterSource ??= new \SimpleMappr\WrappedRasterSource();
             $source=$this->wrappedRasterSource->prepare($layer->data,(float)$origin[1]);
             if ($source!==null) { $layer->data=$source['path'];$layer->setProjection($source['projection']); }
@@ -1870,6 +1872,105 @@ abstract class Mappr
         }
     }
 
+    /** Return basemap cache key & metadata when this render can safely reuse/populate a shared RGB basemap. */
+    private function basemapCacheContext(): ?array
+    {
+        if ($this->basemapCache===null || !$this->basemapCache->isEnabled()) { return null; }
+        if (in_array($this->request->output,['svg','pnga'],true) || (float)$this->request->rotation!=0.0) { return null; }
+        if ($this->map_obj->width*$this->map_obj->height>\SimpleMappr\BasemapCache::MAX_PIXELS) { return null; }
+        $layers=[];$hasDynamicWidth=false;$hasLegend=false;
+        foreach ($this->renderLayers as $name) {
+            if (!isset($this->shapes[$name]) || isset($this->shapes[$name]['label'])) { continue; }
+            $layers[]=$name;
+            if (!empty($this->shapes[$name]['dynamic_width'])) { $hasDynamicWidth=true; }
+            if (!empty($this->shapes[$name]['legend'])) { $hasLegend=true; }
+        }
+        if (!$layers) { return null; }
+        // Embedded legends draw classes from MS_ON layers inside drawQuery(); skip basemap substitution when a basemap layer has a legend entry.
+        if ($hasLegend && !empty($this->request->options['legend']) && ($this->request->download || $this instanceof \SimpleMappr\Mappr\Application\Map)) { return null; }
+        $extent=$this->map_obj->extent;
+        $key=$this->basemapCache->key([
+            'w'=>$this->map_obj->width,
+            'h'=>$this->map_obj->height,
+            'pw'=>$this->image_size[0],
+            'ph'=>$this->image_size[1],
+            'proj'=>$this->map_obj->getProjection(),
+            'ext'=>[sprintf('%.10F',$extent->minx),sprintf('%.10F',$extent->miny),sprintf('%.10F',$extent->maxx),sprintf('%.10F',$extent->maxy)],
+            'cs'=>sprintf('%.15F',$this->map_obj->cellsize),
+            'layers'=>$layers,
+            'bw'=>$hasDynamicWidth?sprintf('%.4F',$this->_determineWidth()):null,
+            'res'=>(float)$this->map_obj->resolution,
+            'df'=>($this->request->download && $this->request->download_factor>1)?(int)$this->request->download_factor:1,
+        ]);
+        if ($key===null) { return null; }
+        return ['key'=>$key,'layers'=>$layers];
+    }
+
+    /** Attach a cached 1:1 basemap raster at the bottom of the draw stack (zero resampling, hidden from OWS). */
+    private function attachCachedBasemap(string $pngPath): void
+    {
+        $layer=new \layerObj($this->map_obj);
+        $layer->name='internal_basemap_cache';
+        $layer->type=MS_LAYER_RASTER;
+        $layer->status=MS_DEFAULT;
+        $layer->data=$pngPath;
+        $layer->setProjection($this->map_obj->getProjection());
+        $layer->metadata->set('ows_enable_request','!*');
+        for ($position=$layer->index;$position>0;$position--) { $this->map_obj->moveLayerUp($layer->index); }
+    }
+
+    /** Render only the basemap layers into BasemapCache once and return ['png', 'hide'] on success so drawQuery() does not redraw them. */
+    private function populateBasemapCache(array $basemap): ?array
+    {
+        $basemapNames=array_flip($basemap['layers']);
+        foreach ($this->detailedReliefLayers as $detailList) {
+            foreach ($detailList as $name) { $basemapNames[$name]=true; }
+        }
+        $basemapNames['internal_detailed_relief_land']=true;
+        $overlayStatuses=[];
+        for ($i=0;$i<$this->map_obj->numlayers;$i++) {
+            $layer=$this->map_obj->getLayer($i);
+            if (!isset($basemapNames[$layer->name]) && $layer->status!==MS_OFF) {
+                $overlayStatuses[$i]=$layer->status;
+                $layer->status=MS_OFF;
+            }
+        }
+        $origExtent=[$this->map_obj->extent->minx,$this->map_obj->extent->miny,$this->map_obj->extent->maxx,$this->map_obj->extent->maxy];
+        $origCellsize=(float)$this->map_obj->cellsize;
+        $origScaledenom=(float)$this->map_obj->scaledenom;
+        $origFormat=$this->map_obj->outputformat->name;
+        $this->map_obj->removeOutputFormat('internal_basemap_raw');
+        $raw=new \outputFormatObj('AGG/PNG','internal_basemap_raw');
+        $raw->imagemode=MS_IMAGEMODE_RGB;
+        $raw->setOption('INTERLACE','OFF');
+        $raw->setOption('COMPRESSION','0');
+        $this->map_obj->appendOutputFormat($raw);
+        $this->map_obj->selectOutputFormat('internal_basemap_raw');
+        $drawnMinx=0.0;$drawnMaxy=0.0;$drawnCellsize=0.0;
+        try {
+            $baseImg=$this->map_obj->draw();
+            $drawnMinx=(float)$this->map_obj->extent->minx;
+            $drawnMaxy=(float)$this->map_obj->extent->maxy;
+            $drawnCellsize=(float)$this->map_obj->cellsize;
+        } finally {
+            $this->map_obj->selectOutputFormat($origFormat);
+            // Restore raw extent fields directly (setExtent() re-runs msAdjustExtent) so drawQuery() matches direct and hit renders bit-for-bit.
+            $this->map_obj->extent->minx=$origExtent[0];
+            $this->map_obj->extent->miny=$origExtent[1];
+            $this->map_obj->extent->maxx=$origExtent[2];
+            $this->map_obj->extent->maxy=$origExtent[3];
+            $this->map_obj->cellsize=$origCellsize;
+            $this->map_obj->scaledenom=$origScaledenom;
+            foreach ($overlayStatuses as $i=>$status) { $this->map_obj->getLayer($i)->status=$status; }
+        }
+        $stored=$this->basemapCache->store($basemap['key'],$baseImg,$drawnMinx,$drawnMaxy,$drawnCellsize,[
+            'detailedReliefUsed'=>$this->detailedReliefUsed,
+            'detailedReliefZoom'=>$this->detailedReliefZoom,
+            'detailedReliefLayers'=>$this->detailedReliefLayers,
+        ]);
+        return $stored===null?null:['png'=>$stored,'hide'=>array_keys($basemapNames)];
+    }
+
     /**
      * Prepare the output.
      *
@@ -1880,12 +1981,35 @@ abstract class Mappr
         if (isset($this->request->projection)) {
             $this->map_obj->setConfigOption('GDAL_NUM_THREADS', 'ALL_CPUS');
             $this->_reproject($this->request->projection);
-            $this->useEcoregionsOverview();
-            $this->wrapLambertLayers($this->renderLayers,$this->map_obj->getProjection());
-            $this->useFastBilinearRasters();
-            $this->addDetailedRelief($this->renderLayers);
+            $basemap = $this->basemapCacheContext();
+            $cached = null;
+            if ($basemap !== null && ($hit = $this->basemapCache->fetch($basemap['key'])) !== null) {
+                $this->basemapCacheHit = true;
+                $this->detailedReliefUsed = $hit['detailedReliefUsed'];
+                $this->detailedReliefZoom = $hit['detailedReliefZoom'];
+                $this->detailedReliefLayers = $hit['detailedReliefLayers'];
+                $cached = ['png' => $hit['png'], 'hide' => $basemap['layers']];
+            } else {
+                $this->useEcoregionsOverview();
+                $this->wrapLambertLayers($this->renderLayers,$this->map_obj->getProjection());
+                $this->useFastBilinearRasters();
+                $this->addDetailedRelief($this->renderLayers);
+                if ($basemap !== null && !$this->detailedReliefDegraded) {
+                    $cached = $this->populateBasemapCache($basemap);
+                }
+            }
             $this->addDataCredits($this->renderLayers);
             $this->_addLegendScalebar();
+            if ($cached !== null) {
+                foreach ($cached['hide'] as $name) {
+                    $layer = $this->map_obj->getLayerByName($name);
+                    if ($layer) { $layer->status = MS_OFF; }
+                }
+                if ($this->basemapCacheHit) {
+                    $this->wrapLambertLayers($this->renderLayers, $this->map_obj->getProjection());
+                }
+                $this->attachCachedBasemap($cached['png']);
+            }
             $this->_addBorder();
             $this->image = $this->map_obj->drawQuery();
         }
