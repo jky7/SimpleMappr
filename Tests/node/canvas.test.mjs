@@ -74,7 +74,7 @@ test('a preview asks for what is switched on and never for the crop',()=>{
  const d={...doc.blankDoc(),on:{countries:true,rivers:false},crop:'10,10,200,100',points:[doc.newPoints({title:'a',data:'1, 2\n3, 4'})]},form=doc.previewForm(d);
  assert.ok(form.get('layers[countries]'));assert.equal(form.get('layers[rivers]'),null,'the server turns on every layer key it receives');
  assert.equal(form.get('output'),'png');
- assert.equal(doc.previewForm({...d,on:{countries:true,relief:true}}).get('output'),'jpg','relief previews use fast JPEG');
+ assert.equal(doc.previewForm({...d,on:{countries:true,relief:true}}).get('output'),'png','relief previews stay lossless PNG');
  assert.equal(doc.downloadForm({...d,on:{countries:true,relief:true}},{filetype:'png',factor:3,name:'x'}).get('output'),'png','PNG downloads stay lossless');
  assert.ok(!form.get('bbox_rubberband'),'the server would zoom to it');assert.equal(form.get('coords[0][data]'),'1, 2\r\n3, 4');
  assert.equal(doc.downloadForm(d,{filetype:'png',factor:3,name:'x'}).get('bbox_rubberband'),'10,10,200,100');

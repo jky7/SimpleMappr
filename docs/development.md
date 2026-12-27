@@ -22,7 +22,7 @@ docker compose exec app scripts/bootstrap-assets --check
 docker compose run --rm assets-init
 ```
 
-`Tests/fixtures/manifest.json` defines `minimal-vector-v1`: five Natural Earth datasets with archive and member SHA256 hashes. Installing them needs no network. Only `assets-init` writes the `map-data` volume, and the app mounts it read-only. Re-running verifies files without rewriting them, and a missing or corrupt file fails with its name. `assets-init` also builds external `.qix` spatial index sidecars for installed shapefiles and, for relief profiles, external averaged GeoTIFF overview sidecars (`.tif.ovr`, levels 2–32) alongside the installed relief rasters without modifying the source files; `scripts/bootstrap-assets --check` verifies both.
+`Tests/fixtures/manifest.json` defines `minimal-vector-v1`: five Natural Earth datasets with archive and member SHA256 hashes. Installing them needs no network. Only `assets-init` writes the `map-data` volume, and the app mounts it read-only. Re-running verifies files without rewriting them, and a missing or corrupt file fails with its name. `assets-init` also builds external `.qix` spatial index sidecars for installed shapefiles and removes any retired overview sidecars without modifying the source files; `scripts/bootstrap-assets --check` verifies both.
 
 Optional profiles are listed in `config/asset-profiles/index.json`. After changing the ecoregion source, check the generated style with `scripts/generate-ecoregion-style --check`.
 
