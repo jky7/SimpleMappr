@@ -7,6 +7,10 @@ class ReliefTileCache
     public const BUDGET=1073741824;
     public const MAX_CONCURRENT=32;
     private const TILE_PATTERN='/^(?:(?:landsat-)?(?:[0-9]|1[0-2])-[0-9]+-[0-9]+\.jpeg|(?:index|colour)-(?:[0-9]|1[0-2])-[0-9]+-[0-9]+\.png)$/D';
+    /** @var array<string, true> */
+    private array $keepForBake=[];
+    /** @var array<string, string> */
+    private array $downloaded=[];
 
     /** Fast check for an already-published cache file (validated before atomic rename in publish). */
     public static function cachedTile(string $path,string $name): bool
@@ -55,31 +59,50 @@ class ReliefTileCache
             }
         }
         // Network downloads run without holding the cache lock so concurrent pan/zoom requests do not serialize.
-        $this->download($missing,$directory,$protected,$deadline);
+        $this->keepForBake=[];
+        $this->downloaded=[];
         if ($wantColour) {
-            $toBake=[];
             foreach ($colourPairs as $colourName=>[$greyName,$indexName]) {
-                $colourPath=$directory.'/'.$colourName;
-                if (self::cachedTile($colourPath,$colourName)) {
-                    if ((@filemtime($colourPath) ?: 0)<$staleBefore) { @touch($colourPath); }
-                    continue;
+                if (!self::cachedTile($directory.'/'.$colourName,$colourName)) {
+                    $this->keepForBake[$greyName]=true;$this->keepForBake[$indexName]=true;
                 }
-                $toBake[$colourName]=[$greyName,$indexName];
             }
-            if ($toBake) {
-                // Read input grey/index bytes under a brief shared lock so concurrent eviction cannot drop them mid-bake.
-                $inputs=$this->readPairsLocked($directory,$toBake,$deadline);
-                $baked=[];
-                foreach ($inputs as $colourName=>[$greyBytes,$indexBytes]) {
-                    if (hrtime(true)/1e9>=$deadline) { throw new \RuntimeException('Relief download timed out.'); }
-                    $baked[$colourName]=DetailedRelief::bakeColourTileBytes($greyBytes,$indexBytes);
-                    if (count($baked)>=32) {
-                        $this->publishBatch($directory,$baked,$protected,$deadline);
-                        $baked=[];
+        }
+        try {
+            $this->download($missing,$directory,$protected,$deadline);
+            if ($wantColour) {
+                $toBake=[];
+                foreach ($colourPairs as $colourName=>[$greyName,$indexName]) {
+                    $colourPath=$directory.'/'.$colourName;
+                    if (self::cachedTile($colourPath,$colourName)) {
+                        if ((@filemtime($colourPath) ?: 0)<$staleBefore) { @touch($colourPath); }
+                        continue;
+                    }
+                    $toBake[$colourName]=[$greyName,$indexName];
+                }
+                if ($toBake) {
+                    $inputs=[];$fromDisk=[];
+                    foreach ($toBake as $colourName=>[$greyName,$indexName]) {
+                        if (isset($this->downloaded[$greyName],$this->downloaded[$indexName])) {
+                            $inputs[$colourName]=[$this->downloaded[$greyName],$this->downloaded[$indexName]];
+                        } else {
+                            $fromDisk[$colourName]=[$greyName,$indexName];
+                        }
+                    }
+                    $this->downloaded=[];
+                    if ($fromDisk) {
+                        // Read already-cached input grey/index bytes under a brief shared lock so concurrent eviction cannot drop them mid-bake.
+                        $inputs+=$this->readPairsLocked($directory,$fromDisk,$deadline);
+                    }
+                    $baked=DetailedRelief::bakeColourTileBatch($inputs,null,$deadline);
+                    foreach (array_chunk($baked,32,true) as $batch) {
+                        $this->publishBatch($directory,$batch,$protected,$deadline);
                     }
                 }
-                if ($baked) { $this->publishBatch($directory,$baked,$protected,$deadline); }
             }
+        } finally {
+            $this->keepForBake=[];
+            $this->downloaded=[];
         }
     }
 
@@ -186,6 +209,7 @@ class ReliefTileCache
                     $handle=$info['handle'];[, $state]=$active[spl_object_id($handle)];
                     if ($info['result']!==CURLE_OK || curl_getinfo($handle,CURLINFO_RESPONSE_CODE)!==200 || !self::validTile($state->name,$state->body)) { throw new \RuntimeException('Relief source returned an invalid tile.'); }
                     $ready[$state->name]=$state->body;
+                    if (isset($this->keepForBake[$state->name])) { $this->downloaded[$state->name]=$state->body; }
                     curl_multi_remove_handle($multi,$handle);unset($active[spl_object_id($handle)]);
                     if (count($ready)>=32) {
                         $this->publishBatch($directory,$ready,$protected,$deadline);

@@ -1,3 +1,5 @@
+ARG DEBIAN_SNAPSHOT=20261226T083119Z
+
 FROM node:26.12.0-bookworm-slim@sha256:298992629d69bbd5b2b03ad57094d8e4fcb3a8eeb7c4e25d29de656519568913 AS frontend
 WORKDIR /build
 COPY package.json package-lock.json ./
@@ -13,9 +15,26 @@ COPY Tests/fixtures/editor-map-response.json Tests/fixtures/coordinates.json Tes
 COPY views/main.html views/help.html views/
 RUN npm run check:types && npm run build && npm test && npm run check:build
 
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS baker
+ARG DEBIAN_SNAPSHOT
+RUN printf 'deb [check-valid-until=no] http://snapshot.debian.org/archive/debian/%s/ trixie main\ndeb [check-valid-until=no] http://snapshot.debian.org/archive/debian-security/%s/ trixie-security main\n' "$DEBIAN_SNAPSHOT" "$DEBIAN_SNAPSHOT" > /etc/apt/sources.list \
+    && rm /etc/apt/sources.list.d/debian.sources \
+    && apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates \
+    && sed -i 's|http://snapshot.debian.org|https://snapshot.debian.org|g' /etc/apt/sources.list \
+    && rm -rf /var/lib/apt/lists/* \
+    && apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends gcc libc6-dev libjpeg62-turbo-dev libpng-dev \
+    && rm -rf /var/lib/apt/lists/*
+COPY tools/bake-colour-tile.c /tmp/bake-colour-tile.c
+RUN gcc -O2 -ffp-contract=off -Wall -Wextra -Werror -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE -pie \
+    /tmp/bake-colour-tile.c -o /usr/local/bin/simplemappr-bake-tile -ljpeg -lpng -lm -lpthread \
+    && strip /usr/local/bin/simplemappr-bake-tile \
+    && chmod 0755 /usr/local/bin/simplemappr-bake-tile
+
 FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 
-ARG DEBIAN_SNAPSHOT=20261226T083119Z
+ARG DEBIAN_SNAPSHOT
 # Only MapServer comes from backports: trixie's own 8.4 has open CVEs and no upstream support.
 RUN printf 'deb [check-valid-until=no] http://snapshot.debian.org/archive/debian/%s/ trixie main\ndeb [check-valid-until=no] http://snapshot.debian.org/archive/debian-security/%s/ trixie-security main\ndeb [check-valid-until=no] http://snapshot.debian.org/archive/debian/%s/ trixie-backports main\n' "$DEBIAN_SNAPSHOT" "$DEBIAN_SNAPSHOT" "$DEBIAN_SNAPSHOT" > /etc/apt/sources.list \
     && rm /etc/apt/sources.list.d/debian.sources \
@@ -41,6 +60,7 @@ COPY composer.json composer.lock /srv/simplemappr/
 RUN composer install --no-interaction --prefer-dist --no-progress
 COPY . /srv/simplemappr/
 COPY --from=frontend /build/public/build/ /srv/simplemappr/public/build/
+COPY --from=baker /usr/local/bin/simplemappr-bake-tile /usr/local/bin/simplemappr-bake-tile
 COPY docker/apache.conf /etc/apache2/sites-available/000-default.conf
 COPY docker/apache-tuning.conf /etc/apache2/conf-enabled/zz-tuning.conf
 COPY docker/php.ini /etc/php/8.4/mods-available/simplemappr.ini
