@@ -23,6 +23,7 @@
     <span hidden id="settings-import-error">{{ "Map import failed."|trans }}</span>
     <span hidden id="settings-import-read-error">{{ "The selected file could not be read."|trans }}</span>
     <span hidden id="mapper-import-warning">{{ "Some drawings could not be imported."|trans }}</span>
+    <span hidden id="mapper-import-default">{{ "Imported data"|trans }}</span>
     <noscript>
     <div id="noscript">{{ "Sorry, you must enable JavaScript to use this site."|trans }}</div>
     </noscript>
@@ -59,7 +60,7 @@
     </div>
     <div id="upload-panel" class="panel"><h3><label for="fileInput">{{ "Import map data or settings"|trans }}</label></h3>
     <p>{{ "CSV, TSV, WKT, GeoJSON, KML, GeoRSS or saved map settings. Maximum 5 MiB; settings 2 MB."|trans }}</p>
-    <p><input type="file" id="fileInput" /> <label for="import-encoding">{{ "Text encoding"|trans }}</label> <select id="import-encoding"><option value="UTF-8">UTF-8</option><option value="UTF-16LE">UTF-16 LE</option><option value="UTF-16BE">UTF-16 BE</option><option value="ISO-8859-1">ISO-8859-1</option><option value="WINDOWS-1252">Windows-1252</option></select></p>
+    <p><input type="file" id="fileInput" /> <label for="import-encoding">{{ "Text encoding"|trans }}</label> <select id="import-encoding"><option value="auto">{{ "Automatic"|trans }}</option><option value="UTF-8">UTF-8</option><option value="UTF-16LE">UTF-16 LE</option><option value="UTF-16BE">UTF-16 BE</option><option value="ISO-8859-1">ISO-8859-1</option><option value="WINDOWS-1252">Windows-1252</option></select></p>
     <p><a href="public/files/demo.txt">{{ "Example 1"|trans }}</a>, <a href="public/files/demo2.csv">{{ "Example 2"|trans }}</a></p><p id="import-status" role="status"></p></div>
 
     <div id="fieldSetsPoints" class="fieldSets">

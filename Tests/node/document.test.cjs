@@ -66,3 +66,27 @@ test('large valid documents evict old history to persist the newest input under 
  for(let version=1;version<=3;version++)store.set('do-10'+version,{...large,save:{title:'Version '+version}});
  assert.equal(store.current().save.title,'Version 3');store.init('owner-one',false);assert.equal(store.current().save.title,'Version 3');assert.equal(store.current().coords[0].data.length,352000);assert.ok(store.index().length<3);
 });
+test('both editors restore the same bounded past, current and redo branch',t=>{
+ const store=editor(t).SimpleMapprStorage;
+ const doc=title=>({...fixture,save:{title}});
+ store.saveTimeline([doc('A'),doc('B')],doc('C'),[doc('D'),doc('E')]);
+ store.init('owner-one',false);
+ assert.equal(store.current().save.title,'C');
+ assert.equal(store.timeline().past.map(d=>d.save.title).join(','),'A,B');
+ assert.equal(store.timeline().future.map(d=>d.save.title).join(','),'D,E');
+ store.saveTimeline(Array(24).fill(fixture),doc('latest'),[]);
+ assert.equal(store.index().length,20);
+ assert.equal(store.timeline().future.length,0);
+ assert.equal(store.current().save.title,'latest');
+});
+test('a draft keeps the last preview and correcting an oversized edit can still persist',t=>{
+ const store=editor(t).SimpleMapprStorage;
+ store.set('do-123',fixture);
+ store.current({...fixture,save:{title:'draft'}},true);
+ store.init('owner-one',false);
+ assert.equal(store.timeline().past[0].save.title,'mixed');
+ store.saveTimeline([{coords:[{data:'0'.repeat(500001)}]}],fixture,[]);
+ store.init('owner-one',false);
+ assert.equal(store.current().save.title,'mixed');
+ assert.equal(store.timeline().past.length,0);
+});

@@ -37,7 +37,8 @@ for(const name of browsers){
   const response=page.waitForResponse(r=>new URL(r.url()).pathname==='/application.json');
   const visible=page.locator('button.submitForm:visible');
   if(await visible.count())await visible.first().click();else await page.locator('a.toolsRefresh').click();
-  const render=await response;expect(render.status()).toBe(200);lastRender=await render.json();
+  const render=await response;expect(render.status()).toBe(200);expect(render.headers()['content-type']).toContain('application/vnd.simplemappr.preview');
+  const bytes=await render.body();lastRender=JSON.parse(bytes.subarray(4,4+bytes.readUInt32BE()).toString());
   await page.waitForFunction(old=>{const img=document.querySelector('#mapOutputImage');return img&&img.getAttribute('src')!==old&&img.complete&&img.naturalWidth>0;},previous,{timeout:45000});
   const dimensions=await page.locator('#mapOutputImage').evaluate(img=>[img.naturalWidth,img.naturalHeight]);expect(dimensions[0]).toBeGreaterThan(0);
   expect(await page.locator('.mapper-message-error').count()).toBe(0);
@@ -50,6 +51,20 @@ for(const name of browsers){
  try{
   await page.goto(base,{waitUntil:'networkidle'});await page.waitForFunction(()=>window.SimpleMappr&&window.jQuery);
   receipt.assets=await page.locator('script[src]').evaluateAll(nodes=>nodes.map(node=>new URL(node.src).pathname));
+  if(scenarios.includes('preview'))await scenario('pan-back',async()=>{
+   const image=page.locator('#mapOutputImage'),cache=page.locator('#mapOutput>.previous-view');
+   const box=await image.boundingBox(),x=box.x+box.width/2,y=box.y+box.height/2;
+   await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x+120,y);await page.mouse.up();
+   await expect(page.locator('#mapOutput')).not.toHaveClass(/mapper-panned/);
+   await expect(image).toHaveAttribute('src',/^blob:/);
+   await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x-120,y);
+   const cached=await cache.last().boundingBox({timeout:3000});
+   expect(cached.x).toBeCloseTo(box.x,0);
+   expect(cached.width).toBeCloseTo(box.width,1);
+   await page.mouse.up();
+   await expect(cache).toHaveCount(0);
+   return {};
+  });
   if(scenarios.includes('preview'))await scenario('preview',async()=>{await group('coords','Browser Montréal','45.5019,-73.5674\n43.6532,-79.3832');return {dimensions:await preview()};});
   if(scenarios.includes('mixed'))await scenario('mixed',async()=>{
    await group('wkt','Browser drawing','POLYGON((-84 40,-70 40,-70 50,-84 50,-84 40))');
@@ -62,7 +77,7 @@ for(const name of browsers){
   });
   if(scenarios.includes('reload'))await scenario('reload-mixed',async()=>{
    await page.reload({waitUntil:'networkidle'});await page.waitForFunction(()=>window.SimpleMappr&&window.jQuery);
-   await page.waitForFunction(()=>{const image=document.querySelector('#mapOutputImage');return image&&image.getAttribute('src').includes('preview-')&&image.complete&&image.naturalWidth>0;},null,{timeout:45000});
+   await page.waitForFunction(()=>{const image=document.querySelector('#mapOutputImage');return image&&image.getAttribute('src').startsWith('blob:')&&image.complete&&image.naturalWidth>0;},null,{timeout:45000});
    for(const [type,expected]of [['coords','45.5019'],['wkt','POLYGON'],['regions','Canada']]){
     expect(await page.locator(`[name="${type}[0][data]"]`).inputValue()).toContain(expected);
    }

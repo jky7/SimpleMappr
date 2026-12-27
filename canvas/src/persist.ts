@@ -9,7 +9,7 @@ import type { Doc } from './types';
    always open on the same map. */
 declare global {
   interface Window {
-    SimpleMapprStorage: { init: (scope: string, legacy: boolean) => void; current: (value?: unknown) => unknown };
+    SimpleMapprStorage: { init: (scope: string, legacy: boolean) => void; current: (value?: unknown) => unknown; timeline(): { past: unknown[]; future: unknown[] }; saveTimeline(past: unknown[], current: unknown, future: unknown[]): void };
     SimpleMapprDocument: { normalize: (source: unknown, groups?: number) => unknown };
   }
 }
@@ -24,7 +24,7 @@ let timer = 0, changed = false, touched = false;
 export function keep() {
   clearTimeout(timer); if (!changed) return; changed = false;
   const s = act();
-  try { window.SimpleMapprStorage.current(toMap(s.doc)); } catch { /* too large, or storage is off: the map stays in memory */ }
+  try { window.SimpleMapprStorage.saveTimeline(s.past.slice(-19).map(toMap), toMap(s.doc), s.future.slice(0, 19).map(toMap)); } catch { /* too large, or storage is off: the map stays in memory */ }
   try { localStorage.setItem(SCREEN, isFull(s) ? s.screen : ''); } catch { /* storage is off */ }
   try { s.saved ? localStorage.setItem(LINK, JSON.stringify({ ...s.saved, text: s.savedText.length < 2e5 ? s.savedText : '' })) : localStorage.removeItem(LINK); } catch { /* storage is off */ }
 }
@@ -37,7 +37,8 @@ function restore(): boolean {
   try { handed = sessionStorage.getItem(HANDOFF); sessionStorage.removeItem(HANDOFF); } catch { /* storage is off */ }
   if (handed && config.user) { try { useStore.setState({ doc: readMap(JSON.parse(handed)), saved: null }); changed = true; return true; } catch { /* fall back to the stored map */ } }
   const current = window.SimpleMapprStorage.current(); if (!current) return false;
-  const doc = readMap(current); useStore.setState({ doc });
+  const doc = readMap(current), { past, future } = window.SimpleMapprStorage.timeline();
+  useStore.setState({ doc, past: past.map(readMap), future: future.map(readMap) });
   try { useStore.setState({ screen: localStorage.getItem(SCREEN) ?? '' }); } catch { /* storage is off */ }
   try {
     const link = JSON.parse(localStorage.getItem(LINK) || 'null');
@@ -51,5 +52,15 @@ export function startStorage() {
   useStore.subscribe((s, before) => { if ((s.doc !== before.doc && (touched || s.doc !== s.echo)) || s.saved !== before.saved) { changed = touched = true; clearTimeout(timer); timer = window.setTimeout(keep, 400); } });
   addEventListener('pagehide', keep);
   // Coming back with the browser's Back button after working in the classic editor.
-  addEventListener('pageshow', e => { if (!e.persisted) return; dropHandOff(); window.SimpleMapprStorage.init(config.storageScope, false); const c = window.SimpleMapprStorage.current(); if (c) { const d = readMap(c); if (fingerprint(d) !== fingerprint(act().doc)) act().load(d); } });
+  addEventListener('pageshow', e => {
+    if (!e.persisted) return;
+    dropHandOff();
+    window.SimpleMapprStorage.init(config.storageScope, false);
+    const current = window.SimpleMapprStorage.current();
+    if (!current) return;
+    const doc = readMap(current), { past, future } = window.SimpleMapprStorage.timeline();
+    touched = changed = false;
+    useStore.setState({ doc, echo: doc, past: past.map(readMap), future: future.map(readMap),
+      ...(fingerprint(doc) !== fingerprint(act().doc) ? { saved: null } : {}) });
+  });
 }

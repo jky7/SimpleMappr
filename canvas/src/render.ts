@@ -1,13 +1,13 @@
 import { create } from 'zustand';
 import { act, useStore } from './store';
 import { previewForm } from './document';
-import { frameOf, mapping, settled, type Frame, type Mapping } from './geo';
+import { frameOf, settled } from './geo';
 import { previewScale, renderMap, type Rendered } from './api';
 import type { Doc } from './types';
 
-/** An image the server drew, and exactly which piece of ground it shows. */
-export type Picture = { src: string; w: number; h: number; frame: Frame; interim?: boolean; scale?: number };
-export type Placement = { left: number; top: number; k: number; off: boolean };
+import { rememberFrame, surroundingFrame, type Picture } from './pictures';
+export { placePicture, rememberFrame, visibleRecent, type Picture, type Placement } from './pictures';
+
 type View = {
   picture: Picture | null; recent: Picture[]; styleKey: string; around: Picture | null; legend: string | null; scalebar: string | null; badDrawings: string[];
   busy: boolean; error: string; detailed: boolean;
@@ -25,83 +25,13 @@ export function showSurroundings(on: boolean) {
 }
 
 const VIEW_FIELDS = ['bbox_map', 'projection_map', 'origin_map'] as const;
-const MAX_RECENT = 12, MAX_RECENT_PIXELS = 24_000_000, SAME_SCALE = 0.05, MIN_K = 0.25, MAX_K = 8;
+
 
 /** Everything about a map preview except its viewport bounds. */
 export function styleKey(form: URLSearchParams, scale = 1): string {
   const copy = new URLSearchParams(form);
   for (const k of VIEW_FIELDS) copy.delete(k);
   return scale > 1.01 ? `${copy.toString()}|${scale.toFixed(2)}` : copy.toString();
-}
-
-/** Where a server image belongs right now: in place, or moved and scaled with an unfinished drag or zoom. */
-export function placePicture(p: Picture, frame: Pick<Frame, 'projection' | 'origin' | 'rotation'>, m: Mapping, still: boolean): Placement {
-  const f = p.frame; if (still || f.projection !== frame.projection || f.origin !== frame.origin || f.rotation !== frame.rotation) return { left: 0, top: 0, k: 1, off: !still };
-  const from = mapping(f), k = from.cs / m.cs, half = frame.rotation ? 0 : .5, [x, y] = m.fromGround(from.cx, from.cy), left = x + half - p.w * k / 2, top = y + half - p.h * k / 2;
-  return Math.abs(k - 1) < 1e-5 && Math.abs(left - Math.round(left)) < .02 && Math.abs(top - Math.round(top)) < .02 ? { left: Math.round(left), top: Math.round(top), k: 1, off: false } : { left, top, k, off: false };
-}
-
-function nearFrame(a: Picture, b: Picture): boolean {
-  if (a.frame.bbox === b.frame.bbox && a.w === b.w && a.h === b.h) return true;
-  if (a.w !== b.w || a.h !== b.h || a.frame.projection !== b.frame.projection || a.frame.origin !== b.frame.origin || a.frame.rotation !== b.frame.rotation) return false;
-  const ma = mapping(a.frame), mb = mapping(b.frame), k = ma.cs / mb.cs;
-  if (!(Math.abs(k - 1) <= 0.01)) return false;
-  const [x, y] = mb.fromGround(ma.cx, ma.cy), half = b.frame.rotation ? 0 : .5;
-  return Math.abs(x + half - b.w / 2) <= b.w * 0.04 && Math.abs(y + half - b.h / 2) <= b.h * 0.04;
-}
-
-/** Update the bounded ring of recent frames when `next` replaces `prev`, returning any blob URLs to revoke. */
-export function rememberFrame(recent: Picture[], prev: Picture | null, next: Picture, sameStyle: boolean): { recent: Picture[]; evicted: string[] } {
-  if (!sameStyle) return { recent: [], evicted: [...recent.map(p => p.src), ...(prev ? [prev.src] : [])].filter(u => u !== next.src) };
-  const evicted: string[] = [];
-  let list = recent.filter(q => {
-    const exact = q.frame.bbox === next.frame.bbox && q.w === next.w && q.h === next.h;
-    const superseded = Boolean(q.interim) && !next.interim && nearFrame(q, next);
-    if (exact || superseded) { evicted.push(q.src); return false; }
-    return true;
-  });
-  if (prev && prev.src !== next.src) {
-    const exact = prev.frame.bbox === next.frame.bbox && prev.w === next.w && prev.h === next.h;
-    const superseded = Boolean(prev.interim) && !next.interim && nearFrame(prev, next);
-    if (exact || superseded) {
-      evicted.push(prev.src);
-    } else {
-      list = list.filter(q => {
-        if ((!prev.interim || q.interim) && nearFrame(q, prev)) { evicted.push(q.src); return false; }
-        return true;
-      });
-      list.push(prev);
-    }
-  }
-  const pixelCount = (p: Picture) => { const s = p.scale ?? 1; return Math.round(p.w * s) * Math.round(p.h * s); };
-  let pixels = list.reduce((sum, p) => sum + pixelCount(p), 0);
-  while (list.length > MAX_RECENT || (list.length > 1 && pixels > MAX_RECENT_PIXELS)) {
-    const dropped = list.shift()!;
-    pixels -= pixelCount(dropped);
-    evicted.push(dropped.src);
-  }
-  const kept = new Set([next.src, ...list.map(p => p.src)]);
-  return { recent: list, evicted: [...new Set(evicted)].filter(u => !kept.has(u)) };
-}
-
-/** Cached frames that intersect the current viewport, ordered back-to-front so same-scale and newer frames sit on top. */
-export function visibleRecent(recent: Picture[], frame: Frame, m: Mapping): { p: Picture; at: Placement }[] {
-  const items: { p: Picture; at: Placement; i: number; tier: number }[] = [];
-  for (let i = 0; i < recent.length; i++) {
-    const p = recent[i], at = placePicture(p, frame, m, false);
-    if (at.off || !(at.k >= MIN_K && at.k <= MAX_K) || !Number.isFinite(at.left) || !Number.isFinite(at.top)) continue;
-    if (at.left >= frame.w || at.top >= frame.h || at.left + p.w * at.k <= 0 || at.top + p.h * at.k <= 0) continue;
-    const tier = Math.abs(Math.log(at.k)) <= SAME_SCALE ? 2 : at.k > 1 ? 0 : 1;
-    items.push({ p, at, i, tier });
-  }
-  items.sort((a, b) => {
-    if (a.tier !== b.tier) return a.tier - b.tier;
-    if (a.tier === 0 && Math.abs(a.at.k - b.at.k) > 1e-4) return b.at.k - a.at.k;
-    if (a.tier === 1 && Math.abs(a.at.k - b.at.k) > 1e-4) return a.at.k - b.at.k;
-    if (Boolean(a.p.interim) !== Boolean(b.p.interim)) return a.p.interim ? -1 : 1;
-    return a.i - b.i;
-  });
-  return items;
 }
 
 let sent = '', running: AbortController | null = null, timer = 0, idle = 0, wide: AbortController | null = null, wideKey = '';
@@ -194,11 +124,9 @@ function schedule() {
 export function later() { clearTimeout(idle); idle = window.setTimeout(() => void drawAround(), 450); }
 async function drawAround() {
   const v = useView.getState(), d = act().doc, p = v.picture, w = 2 * Math.ceil(v.reach.x), h = 2 * Math.ceil(v.reach.y);
-  // Skip surroundings when detailed close-zoom terrain is active or the surrounding frame would exceed ~2.4 MP.
-  if (!v.surroundings || v.detailed || v.busy || act().moving || !p || !settled(d) || w > 2400 || h > 2400 || w * h > 2400000 || (w <= d.width + 8 && h <= d.height + 8)) return;
-  // Same parity as the figure, so that both images fall on the same pixels.
-  const W = Math.max(d.width, w + (w + d.width) % 2), H = Math.max(d.height, h + (h + d.height) % 2), m = mapping(frameOf(d)), hw = m.cs * (W - 1) / 2, hh = m.cs * (H - 1) / 2;
-  const bbox = [m.cx - hw, m.cy - hh, m.cx + hw, m.cy + hh].map(n => n.toFixed(10)).join(',');
+  if (!v.surroundings || v.detailed || v.busy || act().moving || !p || !settled(d)) return;
+  const outer = surroundingFrame(frameOf(d), w, h); if (!outer) return;
+  const { w: W, h: H, bbox } = outer;
   const form = previewForm({ ...d, width: W, height: H, bbox }), scale = previewScale(W, H), key = `${form.toString()}|${scale}`; if (key === wideKey && v.around) return;
   wide?.abort(); const mine = wide = new AbortController();
   let aroundSrc: string | null = null;

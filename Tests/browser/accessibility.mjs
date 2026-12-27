@@ -34,7 +34,7 @@ for(const name of (process.env.SIMPLEMAPPR_BROWSERS||'chromium,firefox').split('
   await page.keyboard.press('Tab');await expect(page.locator('[name="coords[0][shape]"]')).toBeFocused();
   const pending=page.waitForResponse(response=>new URL(response.url()).pathname==='/application.json');
   await page.locator('#map-points button.submitForm').focus();await page.keyboard.press('Enter');expect((await pending).status()).toBe(200);
-  await page.waitForFunction(()=>{const image=document.querySelector('#mapOutputImage');return image.getAttribute('src').includes('preview-')&&image.complete&&image.naturalWidth>0;});
+  await page.waitForFunction(()=>{const image=document.querySelector('#mapOutputImage');return image.getAttribute('src').startsWith('blob:')&&image.complete&&image.naturalWidth>0;});
   await page.locator('#mapOutput').focus();await page.keyboard.press('Control+d');await expect(page.getByRole('dialog',{name:'Download',exact:true})).toBeVisible();
   await page.keyboard.press('Escape');await expect(page.getByRole('dialog',{name:'Download',exact:true})).toHaveCount(0);await expect(page.locator('#mapOutput')).toBeFocused();
   keyboard.push({browser:name,status:'PASS',checks:['ArrowRight changes tab','Home returns to Preview','Tab to textarea','Enter inserts newline','Tab to marker select','Enter previews','CtrlD opens download','Escape closes and restores map focus']});

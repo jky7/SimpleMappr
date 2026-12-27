@@ -24,7 +24,7 @@ for(const name of ['chromium','firefox']){
   await page.locator('[name="coords[0][data]"]').fill('45.5019,-73.5674');
   const render=page.waitForResponse(response=>new URL(response.url()).pathname==='/application.json');
   await page.locator('#map-points button.submitForm').click();expect((await render).status()).toBe(200);
-  await page.waitForFunction(()=>{const image=document.querySelector('#mapOutputImage');return image&&image.complete&&image.naturalWidth>0&&image.getAttribute('src').includes('_preview/');});
+  await page.waitForFunction(()=>{const image=document.querySelector('#mapOutputImage');return image&&image.complete&&image.naturalWidth>0&&image.getAttribute('src').startsWith('blob:');});
   await page.locator('a.toolsSave').click();const title='Browser owner Café '+name;
   await page.locator('#m-mapSaveTitle').fill(title);
   const saving=page.waitForResponse(response=>/\/usermap\/?$/.test(new URL(response.url()).pathname)&&response.request().method()==='POST');

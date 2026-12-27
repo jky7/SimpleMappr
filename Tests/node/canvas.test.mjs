@@ -169,3 +169,22 @@ test('recent viewport cache retains panned frames, clears on edits, and orders b
  const placedA=shown.find(x=>x.p.src==='blob:same-old');
  assert.equal(placedA.at.k,1);assert.equal(placedA.at.left,-500);assert.equal(placedA.at.top,0);
 });
+
+test('both editors use the same bounds for a zoom around a pointer and a drag',async()=>{
+ const {transformed}=await load(['pictures']);
+ for(const rotation of [0,35]){
+  const f={w:900,h:450,bbox:'-120,10,-70,35',projection:'epsg:4326',origin:'',rotation},half=rotation?0:.5;
+  assert.equal(transformed(f,-120,-60,1.4),geo.zoomed(f,1.4,300-half,150-half));
+  assert.equal(transformed(f,120,20,1),geo.panned(f,120,20));
+ }
+});
+test('shared import detects spreadsheet encodings and appends to matching layers without recolouring',async()=>{
+ const {decodeText,joinGroups}=await load(['shared']);
+ assert.equal(decodeText(Uint8Array.of(0xff,0xfe,65,0)),'A');
+ assert.equal(decodeText(Uint8Array.of(0xfe,0xff,0,65)),'A');
+ assert.equal(decodeText(Uint8Array.of(0xe9)),'é');
+ const original={title:'Wolf',data:'1,2',color:'255 0 0'};
+ const result=joinGroups([original],[{title:'Wolf',data:'3,4'},{title:'Fox',data:'5,6'}],x=>x,'points');
+ assert.deepEqual(result[0],{...original,data:'1,2\n3,4'});
+ assert.equal(original.data,'1,2');assert.notEqual(result[1].color,original.color);
+});

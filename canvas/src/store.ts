@@ -1,3 +1,5 @@
+import { windowSize } from './shared';
+export { windowSize };
 import { create } from 'zustand';
 import { blankDoc, newArea, newPoints, ORIGINS, WORLD } from './document';
 import { nextColor } from './colors';
@@ -10,10 +12,6 @@ const sizeKey = (d: { width: number; height: number }) => `${d.width}x${d.height
 const startOf = (d: Doc) => d.start ?? { view: viewOf(d), size: sizeKey(d) };
 /** A starting view at the document's size, seen from a central longitude. Unchanged, it is given back to the last digit, so the server draws the very same picture. */
 const startedFrom = (d: Doc, { view, size }: NonNullable<Doc['start']>, origin: string) => view.bboxOrigin === origin && size === sizeKey(d) ? view.bbox : recentred({ ...frameOf(d), bbox: view.bbox, origin: view.bboxOrigin }, origin);
-/** Pressing undo should not throw away where you are looking, unless the step changed what the view is measured in. */
-const keepView = (to: Doc, now: Doc): Doc => settled(to) && settled(now) && to.projection === now.projection && to.origin === now.origin && to.width === now.width && to.height === now.height
-  ? { ...to, ...viewOf(now), start: now.start } : to;
-
 export type Hover = { id: string; line: number } | null;
 export type State = {
   doc: Doc; /** The document as the server last confirmed it, which is not a change made here. */ echo: Doc | null; past: Doc[]; future: Doc[]; stamp: { key: string; at: number };
@@ -39,18 +37,23 @@ export const useStore = create<State>((set, get) => ({
   // Edits with the same key inside 800 ms are one undo step: a slider drag, a word typed.
   edit: (fn, key = '') => set(s => {
     const now = Date.now(), join = key !== '' && key === s.stamp.key && now - s.stamp.at < 800;
-    return { doc: { ...s.doc, ...fn(s.doc) }, past: join ? s.past : [...s.past.slice(-60), s.doc], future: [], stamp: { key, at: now } };
+    return { doc: { ...s.doc, ...fn(s.doc) }, past: join ? s.past : [...s.past.slice(-18), s.doc], future: [], stamp: { key, at: now } };
   }),
-  // Moving around is not an edit. It does end a crop, whose rectangle belongs to the old view.
-  view: bbox => set(s => settled(s.doc) && bbox !== s.doc.bbox ? { doc: { ...s.doc, bbox, crop: '', start: undefined } } : s),
+  // Keep the start of a gesture once, even when hundreds of pointer events follow.
+  view: bbox => set(s => {
+    if (!settled(s.doc) || bbox === s.doc.bbox) return s;
+    const join = s.moving && s.stamp.key === 'viewport';
+    return { doc: { ...s.doc, bbox, crop: '', start: undefined }, past: join ? s.past : [...s.past.slice(-18), s.doc],
+      future: [], stamp: { key: s.moving ? 'viewport' : '', at: 0 } };
+  }),
   settle: (sent, bbox, projection, origin, rotation) => set(s => {
     if (s.doc.bbox !== sent.bbox || s.doc.bboxProjection !== sent.bboxProjection || s.doc.bboxOrigin !== sent.bboxOrigin || s.doc.projection !== projection) return s;
     const echo = { ...s.doc, bbox, bboxProjection: projection, bboxOrigin: origin, rotation: s.doc.rotation === sent.rotation ? rotation : s.doc.rotation }; return { doc: echo, echo };
   }),
   // A map that is opened keeps its own size, so it fills the window only when it has the window's size.
-  load: (doc, saved = null) => set(s => ({ ...fresh, past: [...s.past.slice(-60), s.doc], doc, saved, screen: sizeKey(doc) === sizeKey(windowSize(s.room)) ? sizeKey(doc) : '' })),
-  undo: () => set(s => { const p = s.past.at(-1); return p ? { doc: keepView(p, s.doc), past: s.past.slice(0, -1), future: [s.doc, ...s.future], stamp: { key: '', at: 0 } } : s; }),
-  redo: () => set(s => { const f = s.future[0]; return f ? { doc: keepView(f, s.doc), future: s.future.slice(1), past: [...s.past, s.doc], stamp: { key: '', at: 0 } } : s; }),
+  load: (doc, saved = null) => set(s => ({ ...fresh, past: [...s.past.slice(-18), s.doc], doc, saved, screen: sizeKey(doc) === sizeKey(windowSize(s.room)) ? sizeKey(doc) : '' })),
+  undo: () => set(s => { const p = s.past.at(-1); return p ? { doc: p, past: s.past.slice(0, -1), future: [s.doc, ...s.future], stamp: { key: '', at: 0 } } : s; }),
+  redo: () => set(s => { const f = s.future[0]; return f ? { doc: f, future: s.future.slice(1), past: [...s.past, s.doc], stamp: { key: '', at: 0 } } : s; }),
   patch: (kind, id, p, key) => get().edit(d => ({ [kind]: (d[kind] as (PointLayer | AreaLayer)[]).map(l => l.id === id ? { ...l, ...p } : l) }), key ?? `${id}:${Object.keys(p)}`),
   add: (kind, p = {}) => {
     if (get().doc[kind].length >= config.maxLayers) return null;
@@ -61,6 +64,9 @@ export const useStore = create<State>((set, get) => ({
   remove: (kind, id) => { get().edit(d => ({ [kind]: (d[kind] as { id: string }[]).filter(l => l.id !== id) })); set(s => ({ sel: s.sel?.id === id ? null : s.sel })); },
   set: p => set(p),
 }));
+useStore.subscribe((s, before) => {
+  if (before.moving && !s.moving && s.stamp.key === 'viewport') s.set({ stamp: { key: '', at: 0 } });
+});
 export const act = () => useStore.getState();
 export const useDoc = <T,>(pick: (d: Doc) => T) => useStore(s => pick(s.doc));
 
@@ -95,8 +101,7 @@ export function wholeView() {
   const edge: XY[] = []; for (let i = 0; i <= 12; i++) for (const y of [e[1], (e[1] + e[3]) / 2, e[3]]) edge.push([e[0] + (e[2] - e[0]) * i / 12, y]);
   const b = fitted(frameOf(d), edge, .01); if (b) act().view(b);
 }
-/** The size that fills the window, within what the server draws. */
-export const windowSize = (room: State['room']) => ({ width: Math.min(5000, Math.ceil(room.w)), height: Math.min(4000, Math.ceil(room.h)) });
+
 export const isFull = (s: State) => s.screen !== '' && s.screen === sizeKey(s.doc);
 /** The whole view stays visible: the same box is fitted to the new shape, exactly as the server would. */
 function resized(d: Doc, width: number, height: number): Doc {

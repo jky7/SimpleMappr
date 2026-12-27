@@ -1,3 +1,4 @@
+import { wheelScale, wheelSteps } from './shared';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, List, Ruler, X } from 'lucide-react';
 import { act, fillWindow, followWindow, isFull, setSize, useDoc, useStore, windowSize, zoomBy } from './store';
@@ -98,7 +99,7 @@ export function Stage({ inset, edge, shape, level, corners, setCorners, narrow }
   useEffect(() => {
     const el = root.current!, wheel = (e: WheelEvent) => {
       if ((e.target as HTMLElement).closest('.strip')) return; e.preventDefault(); if (!settled(act().doc) || drag.current) return;
-      const d = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaMode === 2 ? e.deltaY * 300 : e.deltaY, k = Math.exp(-Math.max(-240, Math.min(240, d)) * (e.ctrlKey ? .01 : .0028));
+      const k = wheelScale(wheelSteps(e));
       setTip(null); nudge(() => zoomBy(k, into(e)));
     };
     el.addEventListener('wheel', wheel, { passive: false }); return () => el.removeEventListener('wheel', wheel);
