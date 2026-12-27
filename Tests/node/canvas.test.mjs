@@ -13,7 +13,7 @@ async function load(names){
 }
 // The page's configuration, in the server's own order.
 globalThis.document={getElementById:()=>({textContent:JSON.stringify({layers:{countries:'',stateprovinces:'',lakesOutline:'',lakes:'',rivers:'',oceans:'',relief:''},labels:{lakenames:'',countrynames:''},language:'en',locale:'en_US',locales:[],projections:[]})})};
-const [{readRow,readTable,suggestFix},doc,{fr},{withPrintedSize},regions,{COLORS,nextColor,swatches}]=await Promise.all([load(['coords']),load(['document']),load(['fr']),load(['filemeta']),load(['regions']),load(['colors'])]);
+const [{readRow,readTable,suggestFix},doc,{fr},{withPrintedSize},regions,{COLORS,nextColor,swatches},geo,render]=await Promise.all([load(['coords']),load(['document']),load(['fr']),load(['filemeta']),load(['regions']),load(['colors']),load(['geo']),load(['render'])]);
 const dom=new JSDOM('',{url:'http://localhost',runScripts:'outside-only'});dom.window.eval(await readFile(path.join(root,'public/javascript/map-document.js'),'utf8'));
 const normalize=source=>JSON.parse(JSON.stringify(dom.window.SimpleMapprDocument.normalize(source)));test.after(()=>dom.window.close());
 
@@ -103,4 +103,56 @@ test('every string has a French translation and none is left over',async()=>{
  }
  assert.deepEqual([...used].filter(s=>!(s in fr)),[]);assert.deepEqual(Object.keys(fr).filter(s=>!used.has(s)),[]);
  for(const [en,text] of Object.entries(fr))assert.deepEqual((text.match(/\{\w+\}/g)??[]).sort(),(en.match(/\{\w+\}/g)??[]).sort(),en);
+});
+test('recent viewport cache retains panned frames, clears on edits, and orders backdrops cleanly',()=>{
+ const base=doc.blankDoc(),pic=(src,bbox,w=1000,h=500,extra={})=>({src,w,h,frame:{w,h,bbox,projection:'epsg:4326',origin:'',rotation:0,...extra.frame},interim:extra.interim});
+ const keyA=render.styleKey(doc.previewForm({...base,bbox:'-100,-20,0,30',width:1920,height:1080}));
+ const keyB=render.styleKey(doc.previewForm({...base,bbox:'-40,-10,60,40',width:1920,height:1080}));
+ assert.equal(keyA,keyB,'panning and zooming at the same size keep the same style key');
+ assert.notEqual(keyA,render.styleKey(doc.previewForm({...base,bbox:'-100,-20,0,30',width:900,height:450})),'changing map size invalidates the cache');
+ assert.notEqual(keyA,render.styleKey(doc.previewForm({...base,on:{countries:true,relief:true}})),'layer changes invalidate the cache');
+ assert.notEqual(keyA,render.styleKey(doc.previewForm({...base,rotation:15})),'rotation invalidates the cache');
+ assert.notEqual(keyA,render.styleKey(doc.previewForm({...base,points:[doc.newPoints({title:'a',data:'45, -73'})]})),'point edits invalidate the cache');
+
+ // Panning A -> B -> C keeps A and B without revoking them; Pass 2 hi-res drops Pass 1 interim.
+ const a=pic('blob:a','-100,-25,0,25'),bInterim=pic('blob:b-fast','-50,-25,50,25',1000,500,{interim:true}),b=pic('blob:b','-50,-25,50,25'),c=pic('blob:c','0,-25,100,25');
+ let state=render.rememberFrame([],a,bInterim,true);
+ assert.deepEqual(state.recent.map(p=>p.src),['blob:a']);assert.deepEqual(state.evicted,[]);
+ state=render.rememberFrame(state.recent,bInterim,b,true);
+ assert.deepEqual(state.recent.map(p=>p.src),['blob:a']);assert.deepEqual(state.evicted,['blob:b-fast']);
+ state=render.rememberFrame(state.recent,b,c,true);
+ assert.deepEqual(state.recent.map(p=>p.src),['blob:a','blob:b']);assert.deepEqual(state.evicted,[]);
+
+ // Tiny jiggle near A supersedes the older near-duplicate instead of filling extra slots.
+ const aNear=pic('blob:a2','-99,-25,1,25');
+ state=render.rememberFrame(state.recent,aNear,c,true);
+ assert.deepEqual(state.recent.map(p=>p.src),['blob:b','blob:a2']);assert.deepEqual(state.evicted,['blob:a']);
+
+ // Style change clears and evicts every cached frame plus the replaced current picture.
+ const cleared=render.rememberFrame(state.recent,c,pic('blob:new','-100,-25,0,25'),false);
+ assert.deepEqual(cleared.recent,[]);assert.deepEqual(cleared.evicted,['blob:b','blob:a2','blob:c']);
+
+ // Pixel budget trims large 4K frames while keeping at least one previous frame.
+ let big=[];
+ for(let i=0;i<5;i++)big=render.rememberFrame(big,pic(`blob:4k-${i}`,`${-160+i*30},-20,${-100+i*30},20`,3840,2160),pic(`blob:4k-cur-${i}`,`${-130+i*30},-20,${-70+i*30},20`,3840,2160),true).recent;
+ assert.ok(big.length>=1&&big.length<=3,'4K frames stay within the pixel budget');
+ assert.equal(big.at(-1).src,'blob:4k-4');
+
+ // Visibility culls off-screen and mismatched-projection frames, and orders coarsest -> finer -> same-scale (completed over interim).
+ const view={w:1000,h:500,bbox:'-50,-25,50,25',projection:'epsg:4326',origin:'',rotation:0},m=geo.mapping(view);
+ // Panning back over a frame panned 500 px to the left places it at exact (-500, 0) with k = 1.
+ const leftBbox=geo.panned(view,500,0);
+ const pool=[
+  pic('blob:off','100,-25,180,25'),
+  pic('blob:proj','-50,-25,50,25',1000,500,{frame:{projection:'epsg:54030'}}),
+  pic('blob:fine','-25,-12.5,25,12.5'),
+  pic('blob:same-old',leftBbox),
+  pic('blob:coarse','-150,-75,150,75'),
+  pic('blob:same-interim','-60,-25,40,25',1000,500,{interim:true}),
+  pic('blob:same-new','-20,-25,80,25'),
+ ];
+ const shown=render.visibleRecent(pool,view,m);
+ assert.deepEqual(shown.map(x=>x.p.src),['blob:coarse','blob:fine','blob:same-interim','blob:same-old','blob:same-new']);
+ const placedA=shown.find(x=>x.p.src==='blob:same-old');
+ assert.equal(placedA.at.k,1);assert.equal(placedA.at.left,-500);assert.equal(placedA.at.top,0);
 });

@@ -1,14 +1,13 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, List, Ruler, X } from 'lucide-react';
 import { act, fillWindow, followWindow, isFull, setSize, useDoc, useStore, windowSize, zoomBy } from './store';
-import { useView, retry, later, type Picture } from './render';
-import { frameOf, mapping, panned, settled, type Mapping, type XY } from './geo';
+import { useView, retry, later, placePicture, visibleRecent, type Picture } from './render';
+import { frameOf, mapping, panned, settled, type XY } from './geo';
 import { addPoint, finishDrawing, shadeAt, type RegionLevel } from './actions';
 import { readRows } from './coords';
 import { mmToPx, pxToMm } from './document';
 import { Btn, NumberField, Pop, Spinner, cx } from './ui';
 import { num, t } from './i18n';
-import type { Doc } from './types';
 
 export const sizes = () => [
   { name: t('Standard'), w: 900, h: 450 }, { name: t('One column'), w: mmToPx(85), h: mmToPx(72) }, { name: t('One and a half columns'), w: mmToPx(114), h: mmToPx(86) },
@@ -22,12 +21,6 @@ export function SizePicker() {
     <div className="pair"><NumberField label={t('Width')} unit="mm" value={mm(w)} min={20} max={600} onChange={v => setSize(mmToPx(v), h)} /><NumberField label={t('Height')} unit="mm" value={mm(h)} min={20} max={600} onChange={v => setSize(w, mmToPx(v))} /></div></>;
 }
 
-/** Where a server image belongs right now: in place, or moved and scaled with an unfinished drag or zoom. */
-function placed(p: Picture, doc: Doc, m: Mapping, still: boolean) {
-  const f = p.frame; if (still || f.projection !== doc.projection || f.origin !== doc.origin || f.rotation !== doc.rotation) return { left: 0, top: 0, k: 1, off: !still };
-  const from = mapping(f), k = from.cs / m.cs, half = doc.rotation ? 0 : .5, [x, y] = m.fromGround(from.cx, from.cy), left = x + half - p.w * k / 2, top = y + half - p.h * k / 2;
-  return Math.abs(k - 1) < 1e-5 && Math.abs(left - Math.round(left)) < .02 && Math.abs(top - Math.round(top)) < .02 ? { left: Math.round(left), top: Math.round(top), k: 1, off: false } : { left, top, k, off: false };
-}
 const Shot = ({ p, at, className }: { p: Picture; at: { left: number; top: number; k: number }; className: string }) => <img className={className} src={p.src} alt="" width={p.w} height={p.h} draggable={false} style={{ left: 0, top: 0, transform: at.left || at.top || at.k !== 1 ? `translate(${at.left}px,${at.top}px) scale(${at.k})` : undefined }} />;
 
 type Hit = { id: string; line: number; title: string; x: number; y: number; lat: number; lon: number; r: number };
@@ -116,8 +109,9 @@ export function Stage({ inset, edge, shape, level, corners, setCorners, narrow }
     if (step && ready) { e.preventDefault(); nudge(() => act().view(panned(frameOf(act().doc), step[0] * W * .08, step[1] * H * .08))); }
   };
 
-  const still = !!v.picture && ready && v.picture.frame.bbox === doc.bbox && v.picture.w === W && v.picture.h === H && v.picture.frame.projection === doc.projection;
-  const here = v.picture && placed(v.picture, doc, m, still), around = v.around && ready ? placed(v.around, doc, m, false) : null, stale = !!here?.off;
+  const frame = frameOf(doc), still = !!v.picture && ready && v.picture.frame.bbox === doc.bbox && v.picture.w === W && v.picture.h === H && v.picture.frame.projection === doc.projection;
+  const here = v.picture && placePicture(v.picture, doc, m, still), around = v.around && ready ? placePicture(v.around, doc, m, false) : null, stale = !!here?.off;
+  const trail = !still && ready && v.recent.length ? visibleRecent(v.recent, frame, m) : [];
   const spot = (h: { id: string; line: number } | null) => { const l = h && doc.points.find(x => x.id === h.id), r = l && readRows(l.data).find(x => x.line === h!.line), p = r && !r.error && ready ? m.toPixel(r.lon!, r.lat!) : null; return p && { p: out(...p), r: (l!.size / 2 + 5) * s }; };
   const ring = spot(hover), mark = spot(focus), crop = draft ?? (doc.crop ? doc.crop.split(',').map(Number) as [number, number, number, number] : null), line = corners.map(c => m.toPixel(...c)).filter((p): p is XY => !!p).map(p => out(...p));
   const roomBelow = box.h - (top + H * s) - inset.b - strip + 4, inlineLegend = !!v.legend && !narrow && legendH > 0 && legendH * s + 6 < roomBelow, sw = full ? box.w - 28 : Math.max(W * s, 340), sx = full ? 14 : Math.round(left + (W * s - sw) / 2);
@@ -131,6 +125,7 @@ export function Stage({ inset, edge, shape, level, corners, setCorners, narrow }
       {v.around && around && !around.off && v.surroundings && <Shot p={v.around} at={around} className="shot around" />}
       <div className="figure" id="figure" data-stale={stale} data-ready={still && !v.busy} style={{ width: W, height: H }}>
         {v.around && around && !around.off && !still && <Shot p={v.around} at={around} className="shot" />}
+        {trail.map(({ p, at }) => <Shot key={p.src} p={p} at={at} className="shot" />)}
         {v.picture && here && <Shot p={v.picture} at={here} className="shot picture" />}
       </div>
     </div>
