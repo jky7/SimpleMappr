@@ -26,6 +26,11 @@ final class RenderCache
         // Request defaults seed file_name/download_token randomly; inline_preview/prefer_fast_relief are transport hints
         // (interim fast-overview responses are never cached, so completed renders are shared across both editors).
         $fields = array_diff_key((array)$request, ['file_name' => 1, 'download_token' => 1, 'inline_preview' => 1, 'prefer_fast_relief' => 1]);
+        if (array_key_exists('preview_scale', $fields)) {
+            $scale = round((float)$fields['preview_scale'], 2);
+            if ($scale <= 1.005) { unset($fields['preview_scale']); }
+            else { $fields['preview_scale'] = sprintf('%.2F', min(2.0, $scale)); }
+        }
         $encoded = json_encode([self::version(), SiteUrl::base(), MAPPR_URL, $fields]);
         return $encoded === false ? null : hash('sha256', $encoded);
     }

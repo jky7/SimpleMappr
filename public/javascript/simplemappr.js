@@ -2127,16 +2127,27 @@ var SimpleMappr = (function($, window, document) {
       });
     },
 
+    previewScale: function(width, height) {
+      var dpr = Number(window.devicePixelRatio) || 1;
+      if (!isFinite(dpr) || dpr <= 1.01) { return 1; }
+      var w = Math.max(1, Number(width) || 900), h = Math.max(1, Number(height) || 450);
+      var cap = Math.min(2, dpr, 5000 / w, 5000 / h, Math.sqrt(8500000 / (w * h)));
+      var scale = Math.floor(cap * 100) / 100;
+      return scale > 1.01 ? scale : 1;
+    },
+
     postData: function(formData, load_data, onRendered, onFailed) {
       var self = this, sequence = ++self.vars.renderSequence;
       var submittedDocument = window.SimpleMapprDocument.fromEntries(
         Array.from(new window.URLSearchParams(formData), function(entry) { return {name: entry[0], value: entry[1]}; }),
         self.settings.maxTextareaCount
       );
+      var scale = self.previewScale(submittedDocument.width, submittedDocument.height);
+      var requestBody = scale > 1.01 ? (formData ? formData + '&preview_scale=' + scale.toFixed(2) : 'preview_scale=' + scale.toFixed(2)) : formData;
       if (self.vars.renderRequest) { self.vars.renderRequest.abort(); }
       self.hideErrorMessage();
       self.vars.renderRequest = $.ajax({
-        type: 'POST', url: self.settings.baseUrl + '/application.json', data: formData, dataType: 'json', timeout: 30000,
+        type: 'POST', url: self.settings.baseUrl + '/application.json', data: requestBody, dataType: 'json', timeout: 30000,
         success: function(data) {
           if (sequence !== self.vars.renderSequence) { return; }
           if (!data || !Array.isArray(data.size) || !data.mapOutputImage) {

@@ -30,11 +30,21 @@ export type Rendered = {
   rendered_origin: string | number | false | null; legend_url: string | null; scalebar_url: string | null; bad_points: string; bad_drawings: string;
   relief_source?: unknown; detailed_pending?: boolean; mime?: string;
 };
+/** Native device-pixel scale for interactive previews (1 on 1x screens; capped to <=2 and <=8.5 MP). */
+export function previewScale(w: number, h: number, dpr = typeof window !== 'undefined' ? Number(window.devicePixelRatio) || 1 : 1): number {
+  if (!Number.isFinite(dpr) || dpr <= 1.01) return 1;
+  const cap = Math.min(2, dpr, 5000 / Math.max(1, w), 5000 / Math.max(1, h), Math.sqrt(8500000 / Math.max(1, w * h)));
+  const scale = Math.floor(cap * 100) / 100;
+  return scale > 1.01 ? scale : 1;
+}
+
 /** Request a preview in one round trip (length-prefixed JSON metadata + raw image bytes), with JSON fallback. */
-export async function renderMap(form: URLSearchParams, signal: AbortSignal, options?: { fastRelief?: boolean }): Promise<Rendered> {
+export async function renderMap(form: URLSearchParams, signal: AbortSignal, options?: { fastRelief?: boolean; scale?: number }): Promise<Rendered> {
   const body = new URLSearchParams(form);
   body.set('inline_preview', '1');
   if (options?.fastRelief) body.set('prefer_fast_relief', '1');
+  const scale = options?.scale ?? previewScale(Number(form.get('width')) || 900, Number(form.get('height')) || 450);
+  if (scale > 1.01) body.set('preview_scale', scale.toFixed(2));
   const r = await request('/application.json', { ...post(body), signal });
   if ((r.headers.get('content-type') || '').includes('application/vnd.simplemappr.preview')) {
     const buf = await r.arrayBuffer();

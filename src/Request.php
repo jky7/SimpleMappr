@@ -87,6 +87,7 @@ class Request
         $attr->file_name        = time();
         $attr->inline_preview   = false;
         $attr->prefer_fast_relief = false;
+        $attr->preview_scale    = 1.0;
 
         return $attr;
     }
@@ -145,6 +146,7 @@ class Request
         $attr->download_token   = Utility::loadParam('download_token', md5(time()));
         $attr->inline_preview   = (bool)Utility::loadParam('inline_preview', false);
         $attr->prefer_fast_relief = (bool)Utility::loadParam('prefer_fast_relief', false);
+        $attr->preview_scale    = (float)Utility::loadParam('preview_scale', 1.0);
         setcookie("fileDownloadToken", $attr->download_token, time()+3600, "/");
 
         return $attr;
@@ -212,6 +214,10 @@ class Request
         $thickness = $document->border_thickness;
         if ($thickness !== null && $thickness !== '' && (float)$thickness != 0 && (!is_numeric($thickness) || $thickness < 0.5 || $thickness > 2)) {
             throw new \InvalidArgumentException('Line thickness must be between 0.5 and 2.');
+        }
+        $previewScale = $document->preview_scale ?? 1.0;
+        if ($previewScale !== null && $previewScale !== '' && (!is_numeric($previewScale) || !is_finite((float)$previewScale) || (float)$previewScale < 1 || (float)$previewScale > 2)) {
+            throw new \InvalidArgumentException('Preview scale must be between 1 and 2.');
         }
         foreach ($document->options as $option) {
             if (!is_scalar($option)) { throw new \InvalidArgumentException('Invalid export option.'); }
