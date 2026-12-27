@@ -13,7 +13,7 @@ async function load(names){
 }
 // The page's configuration, in the server's own order.
 globalThis.document={getElementById:()=>({textContent:JSON.stringify({layers:{countries:'',stateprovinces:'',lakesOutline:'',lakes:'',rivers:'',oceans:'',relief:''},labels:{lakenames:'',countrynames:''},language:'en',locale:'en_US',locales:[],projections:[]})})};
-const [{readRow,readTable,suggestFix},doc,{fr},{withPrintedSize},regions,{COLORS,nextColor,swatches},geo,render]=await Promise.all([load(['coords']),load(['document']),load(['fr']),load(['filemeta']),load(['regions']),load(['colors']),load(['geo']),load(['render'])]);
+const [{readRow,readTable,suggestFix},doc,api,{fr},{withPrintedSize},regions,{COLORS,nextColor,swatches},geo,render]=await Promise.all([load(['coords']),load(['document']),load(['api']),load(['fr']),load(['filemeta']),load(['regions']),load(['colors']),load(['geo']),load(['render'])]);
 const dom=new JSDOM('',{url:'http://localhost',runScripts:'outside-only'});dom.window.eval(await readFile(path.join(root,'public/javascript/map-document.js'),'utf8'));
 const normalize=source=>JSON.parse(JSON.stringify(dom.window.SimpleMapprDocument.normalize(source)));test.after(()=>dom.window.close());
 
@@ -80,6 +80,15 @@ test('a preview asks for what is switched on and never for the crop',()=>{
  assert.equal(doc.downloadForm(d,{filetype:'png',factor:3,name:'x'}).get('bbox_rubberband'),'10,10,200,100');
  assert.equal(doc.downloadForm(d,{filetype:'docx',factor:3,name:'x'}).get('print_width'),'36.73','a cropped figure prints at the width of the crop');
 });
+test('previewScale stays 1 on 1x screens and caps native HiDPI scale within server limits',()=>{
+ assert.equal(api.previewScale(900,450,1),1);
+ assert.equal(api.previewScale(900,450,1.005),1);
+ assert.equal(api.previewScale(1715,1010,1.111),1.11);
+ assert.equal(api.previewScale(900,450,2),2);
+ assert.equal(api.previewScale(900,450,3),2,'capped at 2x');
+ const big=api.previewScale(3840,2160,2);
+ assert.ok(big>=1&&big<=2&&Math.round(3840*big)<=5000&&Math.round(3840*big)*Math.round(2160*big)<=8500000);
+});
 test('layers are sent in the order of the classic checkboxes, which decides what is drawn on top',()=>{
  const d={...doc.blankDoc(),on:{relief:true,grid:true,countrynames:true,lakenames:true,rivers:true,countries:true,retired:true}},sent=[...doc.previewForm(d).keys()].filter(k=>k.startsWith('layers'));
  assert.deepEqual(sent,['countries','rivers','relief','lakenames','countrynames','grid'].map(k=>`layers[${k}]`));assert.deepEqual(Object.keys(doc.toMap(d).layers).map(k=>`layers[${k}]`),sent);
@@ -105,10 +114,11 @@ test('every string has a French translation and none is left over',async()=>{
  for(const [en,text] of Object.entries(fr))assert.deepEqual((text.match(/\{\w+\}/g)??[]).sort(),(en.match(/\{\w+\}/g)??[]).sort(),en);
 });
 test('recent viewport cache retains panned frames, clears on edits, and orders backdrops cleanly',()=>{
- const base=doc.blankDoc(),pic=(src,bbox,w=1000,h=500,extra={})=>({src,w,h,frame:{w,h,bbox,projection:'epsg:4326',origin:'',rotation:0,...extra.frame},interim:extra.interim});
+ const base=doc.blankDoc(),pic=(src,bbox,w=1000,h=500,extra={})=>({src,w,h,frame:{w,h,bbox,projection:'epsg:4326',origin:'',rotation:0,...extra.frame},interim:extra.interim,scale:extra.scale});
  const keyA=render.styleKey(doc.previewForm({...base,bbox:'-100,-20,0,30',width:1920,height:1080}));
  const keyB=render.styleKey(doc.previewForm({...base,bbox:'-40,-10,60,40',width:1920,height:1080}));
  assert.equal(keyA,keyB,'panning and zooming at the same size keep the same style key');
+ assert.notEqual(keyA,render.styleKey(doc.previewForm({...base,bbox:'-100,-20,0,30',width:1920,height:1080}),1.5),'DPR scale changes invalidate the cache');
  assert.notEqual(keyA,render.styleKey(doc.previewForm({...base,bbox:'-100,-20,0,30',width:900,height:450})),'changing map size invalidates the cache');
  assert.notEqual(keyA,render.styleKey(doc.previewForm({...base,on:{countries:true,relief:true}})),'layer changes invalidate the cache');
  assert.notEqual(keyA,render.styleKey(doc.previewForm({...base,rotation:15})),'rotation invalidates the cache');
@@ -132,11 +142,14 @@ test('recent viewport cache retains panned frames, clears on edits, and orders b
  const cleared=render.rememberFrame(state.recent,c,pic('blob:new','-100,-25,0,25'),false);
  assert.deepEqual(cleared.recent,[]);assert.deepEqual(cleared.evicted,['blob:b','blob:a2','blob:c']);
 
- // Pixel budget trims large 4K frames while keeping at least one previous frame.
+ // Pixel budget trims large 4K frames and HiDPI frames by decoded device pixels while keeping at least one previous frame.
  let big=[];
  for(let i=0;i<5;i++)big=render.rememberFrame(big,pic(`blob:4k-${i}`,`${-160+i*30},-20,${-100+i*30},20`,3840,2160),pic(`blob:4k-cur-${i}`,`${-130+i*30},-20,${-70+i*30},20`,3840,2160),true).recent;
  assert.ok(big.length>=1&&big.length<=3,'4K frames stay within the pixel budget');
  assert.equal(big.at(-1).src,'blob:4k-4');
+ let hidpi=[];
+ for(let i=0;i<5;i++)hidpi=render.rememberFrame(hidpi,pic(`blob:hi-${i}`,`${-160+i*30},-20,${-100+i*30},20`,1920,1080,{scale:2}),pic(`blob:hi-cur-${i}`,`${-130+i*30},-20,${-70+i*30},20`,1920,1080,{scale:2}),true).recent;
+ assert.ok(hidpi.length>=1&&hidpi.length<=3,'2x HiDPI frames stay within the decoded pixel budget');
 
  // Visibility culls off-screen and mismatched-projection frames, and orders coarsest -> finer -> same-scale (completed over interim).
  const view={w:1000,h:500,bbox:'-50,-25,50,25',projection:'epsg:4326',origin:'',rotation:0},m=geo.mapping(view);

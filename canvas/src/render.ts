@@ -2,11 +2,11 @@ import { create } from 'zustand';
 import { act, useStore } from './store';
 import { previewForm } from './document';
 import { frameOf, mapping, settled, type Frame, type Mapping } from './geo';
-import { renderMap, type Rendered } from './api';
+import { previewScale, renderMap, type Rendered } from './api';
 import type { Doc } from './types';
 
 /** An image the server drew, and exactly which piece of ground it shows. */
-export type Picture = { src: string; w: number; h: number; frame: Frame; interim?: boolean };
+export type Picture = { src: string; w: number; h: number; frame: Frame; interim?: boolean; scale?: number };
 export type Placement = { left: number; top: number; k: number; off: boolean };
 type View = {
   picture: Picture | null; recent: Picture[]; styleKey: string; around: Picture | null; legend: string | null; scalebar: string | null; badDrawings: string[];
@@ -28,10 +28,10 @@ const VIEW_FIELDS = ['bbox_map', 'projection_map', 'origin_map'] as const;
 const MAX_RECENT = 12, MAX_RECENT_PIXELS = 24_000_000, SAME_SCALE = 0.05, MIN_K = 0.25, MAX_K = 8;
 
 /** Everything about a map preview except its viewport bounds. */
-export function styleKey(form: URLSearchParams): string {
+export function styleKey(form: URLSearchParams, scale = 1): string {
   const copy = new URLSearchParams(form);
   for (const k of VIEW_FIELDS) copy.delete(k);
-  return copy.toString();
+  return scale > 1.01 ? `${copy.toString()}|${scale.toFixed(2)}` : copy.toString();
 }
 
 /** Where a server image belongs right now: in place, or moved and scaled with an unfinished drag or zoom. */
@@ -73,10 +73,11 @@ export function rememberFrame(recent: Picture[], prev: Picture | null, next: Pic
       list.push(prev);
     }
   }
-  let pixels = list.reduce((sum, p) => sum + p.w * p.h, 0);
+  const pixelCount = (p: Picture) => { const s = p.scale ?? 1; return Math.round(p.w * s) * Math.round(p.h * s); };
+  let pixels = list.reduce((sum, p) => sum + pixelCount(p), 0);
   while (list.length > MAX_RECENT || (list.length > 1 && pixels > MAX_RECENT_PIXELS)) {
     const dropped = list.shift()!;
-    pixels -= dropped.w * dropped.h;
+    pixels -= pixelCount(dropped);
     evicted.push(dropped.src);
   }
   const kept = new Set([next.src, ...list.map(p => p.src)]);
@@ -111,10 +112,10 @@ const text = (v: unknown) => v === null || v === undefined || v === false ? '' :
 const list = (s: string) => { const d = new DOMParser().parseFromString(s, 'text/html'); return s ? s.split('<br />').map(x => { d.body.innerHTML = x; return d.body.textContent ?? ''; }) : []; };
 
 /** Commit a decoded server frame into view state and schedule revocation of any evicted blob URLs. */
-function commitFrame(r: Rendered, pending: boolean, nextStyle: string) {
+function commitFrame(r: Rendered, pending: boolean, nextStyle: string, scale = 1) {
   const origin = text(r.rendered_origin), rotation = Number(r.rendered_rotation) || 0, detailed = Boolean(r.relief_source);
   const prev = useView.getState();
-  const next: Picture = { src: r.mapOutputImage, w: r.size[0], h: r.size[1], frame: { w: r.size[0], h: r.size[1], bbox: r.rendered_bbox, projection: r.rendered_projection, origin, rotation }, interim: pending || undefined };
+  const next: Picture = { src: r.mapOutputImage, w: r.size[0], h: r.size[1], frame: { w: r.size[0], h: r.size[1], bbox: r.rendered_bbox, projection: r.rendered_projection, origin, rotation }, interim: pending || undefined, scale: scale > 1.01 ? scale : undefined };
   const sameStyle = prev.styleKey === nextStyle;
   const { recent, evicted } = rememberFrame(prev.recent, prev.picture, next, sameStyle);
   const dropAround = detailed || !sameStyle;
@@ -133,7 +134,7 @@ function commitFrame(r: Rendered, pending: boolean, nextStyle: string) {
 
 /** Draws the current map, unless this exact map is already drawn or on its way. */
 async function draw(again = false) {
-  const doc = act().doc, form = previewForm(doc), key = form.toString(), nextStyle = styleKey(form);
+  const doc = act().doc, form = previewForm(doc), scale = previewScale(doc.width, doc.height), key = `${form.toString()}|${scale}`, nextStyle = styleKey(form, scale);
   if (key === sent && !again) return;
   sent = key; running?.abort(); wide?.abort(); clearTimeout(idle);
   const mine = running = new AbortController();
@@ -148,7 +149,7 @@ async function draw(again = false) {
   const wantsFast = Boolean(doc.on.relief || doc.on.reliefgrey || doc.on.reliefgreyalt);
   let loadedSrc: string | null = null;
   try {
-    let r: Rendered = await renderMap(form, mine.signal, { fastRelief: wantsFast });
+    let r: Rendered = await renderMap(form, mine.signal, { fastRelief: wantsFast, scale });
     loadedSrc = r.mapOutputImage;
     if (!Array.isArray(r.size) || !r.mapOutputImage) throw new Error();
     await load(r.mapOutputImage);
@@ -156,24 +157,24 @@ async function draw(again = false) {
     loadedSrc = null;
 
     const pending = Boolean(r.detailed_pending);
-    let { origin, rotation } = commitFrame(r, pending, nextStyle);
+    let { origin, rotation } = commitFrame(r, pending, nextStyle, scale);
     // Settle the view immediately so panning/zooming stays responsive even while hi-res terrain loads.
     act().settle(doc, r.rendered_bbox, r.rendered_projection, origin, rotation);
     const afterFirst = act().doc, echoFirst: Doc = { ...doc, bbox: r.rendered_bbox, bboxProjection: r.rendered_projection, bboxOrigin: origin, rotation };
-    if (previewForm(afterFirst).toString() === previewForm(echoFirst).toString()) sent = previewForm(afterFirst).toString();
+    if (previewForm(afterFirst).toString() === previewForm(echoFirst).toString()) sent = `${previewForm(afterFirst).toString()}|${scale}`;
     else { schedule(); return; }
 
     if (pending) {
-      r = await renderMap(form, mine.signal);
+      r = await renderMap(form, mine.signal, { scale });
       loadedSrc = r.mapOutputImage;
       if (!Array.isArray(r.size) || !r.mapOutputImage) throw new Error();
       await load(r.mapOutputImage);
       if (mine.signal.aborted) { revokeNow(loadedSrc); return; }
       loadedSrc = null;
-      ({ origin, rotation } = commitFrame(r, false, nextStyle));
+      ({ origin, rotation } = commitFrame(r, false, nextStyle, scale));
       act().settle(afterFirst, r.rendered_bbox, r.rendered_projection, origin, rotation);
       const now = act().doc, echo: Doc = { ...afterFirst, bbox: r.rendered_bbox, bboxProjection: r.rendered_projection, bboxOrigin: origin, rotation };
-      if (previewForm(now).toString() === previewForm(echo).toString()) sent = previewForm(now).toString(); else schedule();
+      if (previewForm(now).toString() === previewForm(echo).toString()) sent = `${previewForm(now).toString()}|${scale}`; else schedule();
     }
     later();
   } catch (e) {
@@ -198,11 +199,11 @@ async function drawAround() {
   // Same parity as the figure, so that both images fall on the same pixels.
   const W = Math.max(d.width, w + (w + d.width) % 2), H = Math.max(d.height, h + (h + d.height) % 2), m = mapping(frameOf(d)), hw = m.cs * (W - 1) / 2, hh = m.cs * (H - 1) / 2;
   const bbox = [m.cx - hw, m.cy - hh, m.cx + hw, m.cy + hh].map(n => n.toFixed(10)).join(',');
-  const form = previewForm({ ...d, width: W, height: H, bbox }), key = form.toString(); if (key === wideKey && v.around) return;
+  const form = previewForm({ ...d, width: W, height: H, bbox }), scale = previewScale(W, H), key = `${form.toString()}|${scale}`; if (key === wideKey && v.around) return;
   wide?.abort(); const mine = wide = new AbortController();
   let aroundSrc: string | null = null;
   try {
-    const r = await renderMap(form, mine.signal); aroundSrc = r.mapOutputImage; await load(r.mapOutputImage);
+    const r = await renderMap(form, mine.signal, { scale }); aroundSrc = r.mapOutputImage; await load(r.mapOutputImage);
     if (mine.signal.aborted) { revokeNow(aroundSrc); return; }
     aroundSrc = null;
     const prevAround = useView.getState().around?.src;
@@ -216,5 +217,11 @@ async function drawAround() {
 
 export function startRendering() {
   useStore.subscribe((s, before) => { if (s.doc !== before.doc || s.moving !== before.moving) schedule(); });
+  const watchDpr = () => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
+    mq.addEventListener('change', () => { schedule(); watchDpr(); }, { once: true });
+  };
+  watchDpr();
   void draw();
 }

@@ -74,7 +74,7 @@ Adoption checks known columns, JSON settings, duplicate rows and orphaned owners
 
 ## Render cache
 
-`RenderCache` keys on the whole request (excluding the clock and the random download token), plus the data profile, relief flag, public URL, and the size and mtime of source, config and dataset files. A deploy or dataset change therefore starts a fresh cache. Each hit goes through `TemporaryImage`, so owner and guest privacy is unchanged. Detailed-relief renders that fell back to the overview are not stored.
+`RenderCache` keys on the whole request (excluding the clock, random download token, and transport hints, and normalizing `preview_scale ≤ 1` out of the key), plus the data profile, relief flag, public URL, and the size and mtime of source, config and dataset files. A deploy or dataset change therefore starts a fresh cache. Each hit goes through `TemporaryImage`, so owner and guest privacy is unchanged. Detailed-relief renders that fell back to the overview are not stored.
 
 `BasemapCache` stores the rendered basemap layers (without user overlays, labels, graticules, watermarks or credits) under `/var/cache/simplemappr-render/basemaps` as a 1:1 lossless RGB PNG with a `.pgw` worldfile and detailed-relief metadata. Requests that share the same post-reprojection viewport and basemap layers reuse that raster (with `X-Basemap-Cache: hit`) so editing or plotting overlays skips redrawing the basemap while staying byte-identical. Transparent (`pnga`), SVG, rotated, oversized (>5 MP) and embedded-basemap-legend renders bypass it, and `SIMPLEMAPPR_RENDER_CACHE=0` disables both caches.
 

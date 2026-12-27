@@ -54,8 +54,8 @@ final class SeamCutStoreTest extends TestCase
                 self::assertSame($live->get_image()->getBytes(), $stored->get_image()->getBytes(), $state.' '.json_encode($options));
             }
         }
-        // base, countries and lakes at three centres; the SVG reuses the first.
-        self::assertCount(9, $this->cuts());
+        // countries and lakes at three centres (base is omitted when countries is on); the SVG reuses the first.
+        self::assertCount(6, $this->cuts());
     }
 
     /** Region layers filter on attributes that no other layer uses, so a cut without them fails the whole map. */
