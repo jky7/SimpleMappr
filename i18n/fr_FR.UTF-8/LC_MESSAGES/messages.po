@@ -1582,11 +1582,32 @@ msgid "Natural Earth greyscale relief with darker water."
 msgstr "Relief en niveaux de gris Natural Earth avec des eaux plus sombres."
 
 #: views/about.html
+msgid "December 27, 2026"
+msgstr "27 décembre 2026"
+
+msgid "Improvements: Faster map drawing and detailed terrain loading."
+msgstr "Améliorations : Dessin des cartes et chargement du terrain détaillé plus rapides."
+
+msgid "Improvements: Previously viewed base maps load faster."
+msgstr "Améliorations : Chargement plus rapide des fonds de carte déjà consultés."
+
+msgid "Improvements: Sharper previews on high-resolution screens, and crisper coastlines and borders when zoomed out."
+msgstr "Améliorations : aperçus plus nets sur les écrans à haute résolution, et côtes et frontières plus fines en vue éloignée."
+
+msgid "Improvements: Smoother dragging and mouse-wheel zoom, and 20 steps of undo and redo, including pan and zoom."
+msgstr "Améliorations : déplacement et zoom à la molette plus fluides, et 20 étapes d'annulation et de rétablissement, déplacements et zooms compris."
+
+msgid "Improvements: Automatic text encoding for imported files, distinct colours for new layers, and a warning for coordinates that cannot be read."
+msgstr "Améliorations : détection automatique de l'encodage des fichiers importés, couleurs distinctes pour les nouvelles couches et avertissement pour les coordonnées illisibles."
+
+msgid "Improvements: Downloads now start at 3X and record their printed size."
+msgstr "Améliorations : les téléchargements sont désormais réglés sur 3X par défaut et enregistrent leur taille d'impression."
+
 msgid "December 26, 2026"
 msgstr "26 décembre 2026"
 
-msgid "Improvements: Smoother shaded relief when zoomed out, and closer-matched grey and colour terrain tones at close zoom (switching at a 200 km scale bar)."
-msgstr "Améliorations : Relief ombré plus lisse en vue éloignée et tons de terrain gris et couleur mieux harmonisés en vue rapprochée (bascule à une échelle de 200 km)."
+msgid "Improvements: Closer-matched grey and colour terrain tones at close zoom (switching at a 200 km scale bar)."
+msgstr "Améliorations : Tons de terrain gris et couleur mieux harmonisés en vue rapprochée (bascule à une échelle de 200 km)."
 
 msgid "Improvements: Faster Lambert projection maps, upgraded MapServer (8.6.7), and lower memory use on large downloads."
 msgstr "Améliorations : Cartes en projection de Lambert plus rapides, mise à niveau vers MapServer 8.6.7 et consommation mémoire réduite pour les grands téléchargements."
@@ -1596,3 +1617,25 @@ msgstr "Améliorations : Zoom à la molette plus doux, épaisseurs de trait plus
 
 msgid "Bug fixes: Exact country and multi-part region shading, Unicode characters and lowercase hemispheres in coordinates and legends, full views in Australia Lambert and World Robinson, biodiversity hotspots in Lambert maps, and visible default styles for imported drawings."
 msgstr "Corrections : Coloration exacte des pays et régions en plusieurs parties, caractères Unicode et hémisphères en minuscules dans les coordonnées et légendes, vues complètes pour Lambert Australie et Robinson mondial, points chauds de biodiversité dans les cartes Lambert et styles par défaut visibles pour les dessins importés."
+
+#: views/main.html
+msgid "SimpleMappr has been updated"
+msgstr "SimpleMappr a été mis à jour"
+
+msgid "Maps draw faster and look sharper on high-resolution screens."
+msgstr "Les cartes se dessinent plus vite et sont plus nettes sur les écrans à haute résolution."
+
+msgid "Dragging and zooming are smoother, and undo covers 20 steps."
+msgstr "Le déplacement et le zoom sont plus fluides, et l'annulation couvre 20 étapes."
+
+msgid "New layers get their own colours, and importing files is easier."
+msgstr "Les nouvelles couches ont leurs propres couleurs, et l'importation de fichiers est plus simple."
+
+msgid "Fixes for coordinates, country shading and some projections."
+msgstr "Corrections pour les coordonnées, la coloration des pays et certaines projections."
+
+msgid "See what's new"
+msgstr "Voir les nouveautés"
+
+msgid "Got it"
+msgstr "Compris"

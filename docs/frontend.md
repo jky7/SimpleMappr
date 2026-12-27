@@ -119,6 +119,10 @@ Pan and zoom share one pending view, so mixing them never jumps. The arrows, zoo
 
 **Narrow screens**: the toolbar wraps, settings move below the map, and the map scrolls inside its frame at full size so crop coordinates stay correct.
 
+## What's new box
+
+Signed-in users of the classic editor see a short list of recent changes once, with a button that opens What's new on the About tab. To announce a release, add its entry to `views/about.html`, then update the list and `data-release` (the entry's date) on `#whats-new` in `views/main.html`, with `en_US` and `fr_FR` strings. The seen release is kept in `localStorage` for each account, so it is once per browser. When the browser blocks storage the box is skipped. To stop announcing, remove the box.
+
 ## Tests
 
 `npm test` (DOM tests) covers document migration, owner/guest storage isolation, raw rows, saved-map loading, cancellation, stale responses, failed images and uploads, keyboard defaults and download limits. Native tests check that disabled layers render the same as omitted ones. Real browser interaction and accessibility are covered by `scripts/check-browser` ([development.md](development.md#release-checks)).

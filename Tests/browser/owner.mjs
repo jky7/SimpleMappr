@@ -19,6 +19,11 @@ for(const name of ['chromium','firefox']){
   await page.locator('#username').fill(credentials.username);await page.locator('#password').fill(credentials.password);
   await page.getByRole('button',{name:'Sign In',exact:true}).click();await page.waitForFunction(()=>window.SimpleMappr&&window.jQuery);
   await context.tracing.start({screenshots:true,snapshots:true,sources:false});tracing=true;
+  const updates=page.getByRole('dialog',{name:'SimpleMappr has been updated',exact:true});await expect(updates).toBeVisible();
+  await page.screenshot({path:path.join(output,`${name}-owner-update.png`)});
+  await updates.getByRole('button',{name:"See what's new",exact:true}).click();await expect(updates).toHaveCount(0);
+  await expect(page.locator('#about-whats-new')).toBeFocused();
+  await page.reload({waitUntil:'networkidle'});await page.waitForFunction(()=>window.SimpleMappr&&window.jQuery);await expect(updates).toHaveCount(0);
   await page.locator('a[href="#map-points"]').click();
   await page.locator('[name="coords[0][title]"]').fill('Owner Café');
   await page.locator('[name="coords[0][data]"]').fill('45.5019,-73.5674');

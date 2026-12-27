@@ -27,6 +27,16 @@
     <noscript>
     <div id="noscript">{{ "Sorry, you must enable JavaScript to use this site."|trans }}</div>
     </noscript>
+    {% if session %}
+    <div id="whats-new" title="{{ "SimpleMappr has been updated"|trans }}" data-release="2026-12-27" data-open="{{ "See what's new"|trans }}" data-dismiss="{{ "Got it"|trans }}">
+    <ul>
+    <li>{{ "Maps draw faster and look sharper on high-resolution screens."|trans }}</li>
+    <li>{{ "Dragging and zooming are smoother, and undo covers 20 steps."|trans }}</li>
+    <li>{{ "New layers get their own colours, and importing files is easier."|trans }}</li>
+<li>{{ "Fixes for coordinates, country shading and some projections."|trans }}</li>
+    </ul>
+    </div>
+    {% endif %}
     <div id="tabs">
     <ul class="navigation">
     <li><a href="#map-preview">{{ "Preview"|trans }}</a></li>

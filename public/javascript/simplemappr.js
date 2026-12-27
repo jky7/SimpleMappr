@@ -2776,6 +2776,61 @@ var SimpleMappr = (function($, window, document) {
       }).trigger('hashchange.simplemappr');
     },
 
+    // The box is only in the page for signed-in users, and its data-release names the news it holds.
+    bindWhatsNew: function() {
+      var self = this, box = $('#whats-new'), release = box.attr('data-release'), key;
+      if (!box.length) { return; }
+      key = 'simplemappr.whatsnew.' + encodeURIComponent(this.settings.storageScope);
+      try {
+        if (window.localStorage.getItem(key) === release) { box.remove(); return; }
+        // Saved before opening. A browser that can't remember skips the box rather than show it on every page load.
+        window.localStorage.setItem(key, release);
+      } catch (error) { box.remove(); return; }
+      box.dialog({
+        width         : Math.min(420, $(window).width() - 32),
+        classes       : { 'ui-dialog': 'ui-corner-all ui-dialog-title-whats-new' },
+        modal         : true,
+        closeOnEscape : true,
+        draggable     : true,
+        resizable     : false,
+        buttons       : [
+          {
+            "text"  : box.attr('data-open'),
+            "class" : "positive ui-button-text-only",
+            "click" : function() {
+              box.dialog('close');
+              self.showWhatsNew();
+            }
+          },
+          {
+            "text"  : box.attr('data-dismiss'),
+            "class" : "ui-button-cancel ui-button-text-only",
+            "click" : function() {
+              box.dialog('close');
+            }
+          }
+        ],
+        close         : function() { box.dialog('destroy').remove(); }
+      });
+      box.dialog('widget').attr('aria-modal', 'true');
+    },
+
+    showWhatsNew: function() {
+      var tabs = $('#tabs'), heading = '#about-whats-new', index;
+      index = tabs.find('>ul>li>a').toArray().findIndex(function(anchor) { return (anchor.getAttribute('href') || '').split('?')[0] === 'about'; });
+      if (index < 0) { return; }
+      // The About tab is fetched the first time it opens, so the heading may not be there yet. Leaving the tab gives up.
+      tabs.off('.whatsnew').on('tabsload.whatsnew', function(event, ui) {
+        if (ui.tab.index() !== index) { return; }
+        tabs.off('.whatsnew');
+        $(heading).trigger('focus');
+      }).on('tabsactivate.whatsnew', function(event, ui) {
+        if (ui.newTab.index() !== index) { tabs.off('.whatsnew'); }
+      });
+      this.tabSelector(index);
+      $(heading).trigger('focus');
+    },
+
     bindUpload: function() {
       var self = this, fileInput = $('#fileInput');
       fileInput.attr('accept', '.csv,.tsv,.txt,.wkt,.json,.geojson,.kml,.xml,.rss').on('change', function() {
@@ -3010,6 +3065,7 @@ var SimpleMappr = (function($, window, document) {
       this.getUserData();
       this.hideSpinner();
       this.bindStorage();
+      this.bindWhatsNew();
       window.addEventListener('pageshow', function(event) {
         if (event.persisted) { window.location.reload(); }
       });

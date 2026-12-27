@@ -35,7 +35,11 @@ ul.navigation a.map-mymaps:before{background-position:-200px -284px;}
 ul.navigation a.map-users:before{background-position:-160px -264px;}
 ul.navigation a.map-myhelp:before{background-position:-220px -264px;}
 li.map-extras{float:right !important;}
-#mapSave, #mapExport, #mapEmbed, #badFile, #tooMuchData{display:none;}
+#mapSave, #mapExport, #mapEmbed, #badFile, #tooMuchData, #whats-new{display:none;}
+#whats-new ul{font-size:0.85em;margin:5px 0;padding-left:20px;}
+#whats-new li{margin:5px 0;}
+.ui-dialog-title-whats-new .ui-dialog-title:before{background-position:-220px -264px;}
+.ui-dialog.ui-dialog-title-whats-new .ui-dialog-title{white-space:normal;}
 #mapEmbed .header{margin-top:5px;}
 #mapEmbed h2{font-size:0.9em;}
 #mapSave p, #mapExport p, #mapEmbed p{font-size:0.8em;margin:5px 0px;}
