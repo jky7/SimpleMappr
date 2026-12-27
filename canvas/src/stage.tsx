@@ -35,7 +35,7 @@ type Hit = { id: string; line: number; title: string; x: number; y: number; lat:
 export type Inset = { l: number; r: number; t: number; b: number };
 let resting = 0;
 /** Treats a burst of small moves (wheel turns, arrow keys) as one, so that one drawing follows it. */
-export function nudge(fn: () => void) { act().set({ moving: true }); fn(); clearTimeout(resting); resting = window.setTimeout(() => act().set({ moving: false }), 220); }
+export function nudge(fn: () => void) { act().set({ moving: true }); fn(); clearTimeout(resting); resting = window.setTimeout(() => act().set({ moving: false }), 110); }
 
 /** `edge` is where the sidebar ends. The sidebar may cover the map, but the controls below the map move out of its way. */
 export function Stage({ inset, edge, shape, level, corners, setCorners, narrow }: { inset: Inset; edge: number; shape: 'POLYGON' | 'LINESTRING'; level: RegionLevel; corners: XY[]; setCorners: (c: XY[]) => void; narrow: boolean }) {
