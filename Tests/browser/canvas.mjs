@@ -169,6 +169,37 @@ for(const name of (process.env.SIMPLEMAPPR_BROWSERS||'chromium,firefox').split('
    await page.setViewportSize({width:1100,height:700});await fills(1100,700);await page.getByRole('button',{name:'Data',exact:true}).click();await expect(page.locator('aside.panel')).toBeVisible();await page.setViewportSize({width:1365,height:900});await fills(1365,900);
    await page.locator('.strip-b').first().click();await size(/^Standard/).click();await expect.poll(async()=>(await pixels(page,'img.picture')).hash).toBe(before.hash);await page.context().close();
   });
+  await check('full screen pan keeps visited views behind the drag and clears on style edits',async()=>{
+   const page=await visit('canvas',document({name:'pan',layers:['countries'],bbox_map:'-130,20,-50,60'},'png'));
+   await page.locator('.strip-b').first().click();await page.getByRole('radio',{name:/^Full screen/}).click();await page.keyboard.press('Escape');
+   await expect.poll(()=>page.evaluate(()=>{const img=document.querySelector('img.picture');return img?`${img.naturalWidth}x${img.naturalHeight}`:'';})).toBe('1365x900');
+   await page.locator('#figure[data-ready=true] img.picture').waitFor();
+   const shots=()=>page.evaluate(()=>[...document.querySelectorAll('#figure img.shot')].map(img=>{const r=img.getBoundingClientRect();return {src:img.src,picture:img.classList.contains('picture'),complete:img.complete,w:img.naturalWidth,left:Math.round(r.left),right:Math.round(r.right)};}));
+   const first=(await shots())[0].src;expect((await shots()).length).toBe(1);
+   // Pan sideways, wait for the new full-screen image to settle.
+   await page.mouse.move(900,450);await page.mouse.down();await page.mouse.move(550,450,{steps:8});await page.mouse.up();
+   await expect.poll(async()=>{const s=await shots();return (await page.locator('#figure').getAttribute('data-ready'))==='true'&&s.length===1&&s[0].src!==first;}).toBe(true);
+   const second=(await shots())[0].src;
+   // Drag back toward the first view and hold: the cached first frame must fill the exposed left side.
+   await page.mouse.move(550,450);await page.mouse.down();await page.mouse.move(900,450,{steps:8});
+   const mid=await shots();
+   expect(mid.length).toBe(2);
+   expect(mid[0]).toMatchObject({src:first,picture:false,complete:true,w:1365});
+   expect(mid[0].left).toBeLessThanOrEqual(5);expect(mid[0].right).toBeGreaterThanOrEqual(355);
+   expect(mid[1]).toMatchObject({src:second,picture:true});expect(mid[1].left).toBeGreaterThanOrEqual(340);
+   await page.mouse.up();
+   await expect.poll(async()=>{const s=await shots();return (await page.locator('#figure').getAttribute('data-ready'))==='true'&&s.length===1&&s[0].src!==second;}).toBe(true);
+   // Changing map style clears cached frames so stale visuals never peek through on the next drag.
+   await page.getByRole('button',{name:'Map style',exact:true}).click();
+   const third=(await shots())[0].src;
+   await page.getByRole('radiogroup',{name:'Grid'}).getByRole('radio',{name:'Auto'}).click();
+   await expect.poll(async()=>{const s=await shots();return (await page.locator('#figure').getAttribute('data-ready'))==='true'&&s[0].src!==third;}).toBe(true);
+   await page.keyboard.press('Escape');
+   await page.mouse.move(900,450);await page.mouse.down();await page.mouse.move(650,450,{steps:6});
+   const afterEdit=await shots();
+   expect(afterEdit.length).toBe(1);expect(afterEdit[0].picture).toBe(true);
+   await page.mouse.up();await page.context().close();
+  });
   await page.context().close();
   if(receipt.outbound.length||receipt.pageErrors.length)failures++;
  }catch(error){failures++;receipt.error=error.message.slice(0,2000);}
