@@ -607,3 +607,54 @@ test('clearZone restores distinct default colours on empty layers',t=>{
  const colours=Array.from(e.$('#fieldSetsPoints input.colorPicker'),n=>n.value);
  assert.equal(new Set(colours).size,3);
 });
+
+test('Classic preview layout clamps actionsBar to container, positions mapTools beside custom sizes, and resets on New/Rebuild',t=>{
+ const e=viewportEditor(t);
+ Object.defineProperty(e.w.document.documentElement,'clientWidth',{value:1733});
+ Object.defineProperty(e.w.document.documentElement,'clientHeight',{value:1029});
+ e.$('body').append('<div id="map-preview"><div id="mapWrapper"><div id="actionsBar"></div><div id="map"><div id="mapToolsCollapse"><a href="#">Toggle</a></div></div><div id="mapTools"></div></div></div><div id="origin-selector"></div>');
+ // Mock #mapWrapper innerWidth (1715px inside padded page chrome).
+ e.$.fn.innerWidth=function(){return this[0]&&this[0].id==='mapWrapper'?1715:0;};
+
+ // Wide Slide size (1314x740) fits next to #mapTools on a 1715px container without collapsing it.
+ e.p.restorePreviewWidth(1314,740);
+ assert.equal(e.$('#mapToolsCollapse').hasClass('mapTools-collapsed'),false);
+ assert.equal(e.$('#mapTools').css('left'),'1334px');
+ assert.equal(e.$('#actionsBar').width(),1324);
+
+ // Narrow One column size (440x372) keeps actionsBar >= 520px and slides #mapTools next to it.
+ e.p.restorePreviewWidth(440,372);
+ assert.equal(e.$('#mapToolsCollapse').hasClass('mapTools-collapsed'),false);
+ assert.equal(e.$('#actionsBar').width(),520);
+ assert.equal(e.$('#mapTools').css('left'),'540px');
+
+ // Expanded / oversized size never lets actionsBar exceed #mapWrapper (1715px) and keeps toggle reachable.
+ e.p.restorePreviewWidth(1800,1000);
+ assert.equal(e.$('#mapToolsCollapse').hasClass('mapTools-collapsed'),true);
+ assert.equal(e.$('#actionsBar').width(),1715);
+ assert.equal(e.$('#mapToolsCollapse').css('left'),'1689px');
+
+ // Clicking New resets size, expands #mapTools, clears Beta full-screen flag, and Rebuild clears origin.
+ e.w.localStorage.setItem('simplemappr.canvas.screen',JSON.stringify({w:900,h:450}));
+ e.$('#origin').val('-96');e.$('#origin-selector').show();
+ e.p.mapNew();
+ assert.equal(e.$('#width').val(),'900');assert.equal(e.$('#height').val(),'450');
+ assert.equal(e.$('#mapToolsCollapse').hasClass('mapTools-collapsed'),false);
+ assert.equal(e.$('#origin').val(),'');assert.equal(e.$('#origin-selector').css('display'),'none');
+ assert.equal(e.w.localStorage.getItem('simplemappr.canvas.screen'),null);
+});
+
+test('Classic startup migrates legacy Beta full-screen dimensions back to 900x450 while preserving Beta screen preference',t=>{
+ const e=viewportEditor(t);
+ e.$('body').append('<div id="map-preview"><div id="mapWrapper"><div id="actionsBar"></div><div id="map"><div id="mapToolsCollapse"><a href="#">Toggle</a></div></div><div id="mapTools"></div></div></div>');
+ e.w.SimpleMapprStorage.current({schema_version:1,projection:'epsg:4326',projection_map:'epsg:4326',bbox_map:'-140,15,-50,68',bbox_rubberband:'100,100,1500,800',width:1733,height:1029,layers:{countries:'on',relief:'on'}});
+ e.w.localStorage.setItem('simplemappr.canvas.screen','1733x1029');
+ e.p.vars.storageInitialized=false;
+ e.p.bindStorage();
+ assert.equal(e.$('#width').val(),'900');
+ assert.equal(e.$('#height').val(),'450');
+ assert.equal(e.$('#bbox_rubberband').val(),'');
+ assert.equal(e.$('#mapToolsCollapse').hasClass('mapTools-collapsed'),false);
+ assert.deepEqual(JSON.parse(e.w.localStorage.getItem('simplemappr.canvas.screen')),{w:900,h:450});
+ assert.deepEqual([e.w.SimpleMapprStorage.current().width,e.w.SimpleMapprStorage.current().height],[900,450],'migrated dimensions persist immediately before async render completes');
+});

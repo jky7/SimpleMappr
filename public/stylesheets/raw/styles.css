@@ -90,9 +90,9 @@ button[disabled], button[disabled]:hover, button[disabled]:active{color:#666 !im
 .submit{text-align:left;margin-top:15px;margin-left:20px;}
 .header{border-bottom:1px solid #aaa;width:50%;margin-top:20px;}
 .header h2{border-bottom:2px solid #bbb;margin:0px;padding:3px 0px;width:13em;font-size:1em;}
-#map-preview{padding:1em 0.3em;background-color:#fff;height:510px;}
+#map-preview{padding:1em 0.3em;background-color:#fff;min-height:510px;}
 #map-preview p{font-size:0.75em;}
-#mapWrapper{position:relative;height:455px;width:100%;}
+#mapWrapper{position:relative;min-height:455px;width:100%;}
 #mapWrapper h2{font-size:0.75em;margin:10px 0 5px;padding:0;}
 #actionsBar{margin:0;padding:0;position:absolute;top:0;left:0;width:910px;outline-style:none;outline-width:medium;font-weight:normal;height:1.4em;}
 #actionsBar a{text-decoration:none;}

@@ -1,5 +1,6 @@
 :focus-visible{outline:3px solid #176caf;outline-offset:2px}
 #mapOutputImage{max-width:none}
+#actionsBar{max-width:100%;box-sizing:border-box}
 #map-preview{overflow-x:auto}
 #mapOutput[aria-busy="true"]{cursor:progress}
 @media screen and (max-width:1200px){
@@ -32,7 +33,7 @@
  #actionsBar ul{float:none!important;margin:0}
  #mapTitle{position:static!important;float:none!important;margin:0!important;max-width:100%;overflow-wrap:anywhere}
  #map{position:relative;top:auto;margin-top:.5rem;max-width:none}
- #mapTools{position:relative;left:auto;right:auto;top:auto;min-height:0;max-width:100%;margin-top:1rem}
+ #mapTools{position:relative;left:auto!important;right:auto;top:auto;min-height:0;max-width:100%;margin-top:1rem}
  #mapToolsCollapse{position:relative;right:auto;top:auto;margin-top:.3rem}
  #mapTools .columns{display:flex;flex-wrap:wrap}
  #mapTools .columns li{float:none}
