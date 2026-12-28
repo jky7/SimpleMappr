@@ -510,7 +510,7 @@ class Router
 
     /**
      * Have Apache log one answered request for usage counts: the time and the service, never who asked or for what
-     * (docker/apache.conf). error_log() would add the visitor's IP address.
+     * (docker/apache.conf).
      */
     private function _countUse(string $service): void
     {
