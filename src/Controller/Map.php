@@ -99,17 +99,49 @@ final class Map implements RestMethods
         return ['status'=>'ok'] + $record;
     }
 
+    /**
+     * Save a map without ever silently replacing another one. Titles are unique per user (case and accents ignored).
+     *
+     * `save[mid]` names the map the editor has open: it is updated in place while its title is unchanged. Any other
+     * save creates a map, and a title that another map already has is a 409 unless `save[replace]` is 1.
+     */
     public function create($content)
     {
         $document = SavedMapDocument::fromForm($content);
         SavedMapDocument::validateForWrite($document);
         $title = $document['save']['title'];
         if ($title === '') { throw new HttpException(422, 'Enter a map title.'); }
-        $this->db->prepare('INSERT INTO maps(uid,title,map,created,updated) VALUES(:uid,:title,:map,:created,:updated) ON DUPLICATE KEY UPDATE mid=LAST_INSERT_ID(mid),map=VALUES(map),updated=VALUES(updated)');
-        foreach (['uid'=>$this->uid,'title'=>$title,'map'=>SavedMapDocument::encode($document),'created'=>time(),'updated'=>time()] as $key=>$value) { $this->db->bindParam(':'.$key, $value); }
+        $map = SavedMapDocument::encode($document);
+        $opened = filter_var($content['save']['mid'] ?? null, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
+        if ($opened && $this->updateOpened($opened, $title, $map)) { return $this->saved($opened); }
+        $replace = ($content['save']['replace'] ?? null) === '1';
+        $this->db->prepare('INSERT INTO maps(uid,title,map,created,updated) VALUES(:uid,:title,:map,:created,:updated)'
+            .($replace ? ' ON DUPLICATE KEY UPDATE mid=LAST_INSERT_ID(mid),title=VALUES(title),map=VALUES(map),updated=VALUES(updated)' : ''));
+        foreach (['uid'=>$this->uid,'title'=>$title,'map'=>$map,'created'=>time(),'updated'=>time()] as $key=>$value) { $this->db->bindParam(':'.$key, $value); }
+        try {
+            $this->db->execute();
+        } catch (\PDOException $e) {
+            if (($e->errorInfo[1] ?? null) !== 1062) { throw $e; }
+            throw new HttpException(409, 'You already have a map with this title, so nothing was saved. Use another title, or delete that map first.');
+        }
+        return $this->saved((int)$this->db->connection()->lastInsertId());
+    }
+
+    /** Update the open map if it is still the user's and still has this title. Ignores case and accents, but unlike the column's collation tells emoji apart. */
+    private function updateOpened(int $mid, string $title, string $map): bool
+    {
+        $this->db->prepare('UPDATE maps SET title=:new_title,map=:map,updated=:updated WHERE mid=:mid AND uid=:uid AND title COLLATE utf8mb4_uca1400_ai_ci=:title');
+        foreach (['new_title'=>$title,'map'=>$map,'updated'=>time(),'mid'=>$mid,'uid'=>$this->uid,'title'=>$title] as $key=>$value) { $this->db->bindParam(':'.$key, $value); }
         $this->db->execute();
-        $mid = (int)$this->db->connection()->lastInsertId();
-        return ['status'=>'ok','mid'=>$mid,'share_url'=>self::loadOwned($mid, $this->uid)['share_url']];
+        // The row count is 0 when nothing changed, so look for the map instead.
+        $this->db->prepare('SELECT mid FROM maps WHERE mid=:mid AND uid=:uid AND title COLLATE utf8mb4_uca1400_ai_ci=:title');
+        foreach (['mid'=>$mid,'uid'=>$this->uid,'title'=>$title] as $key=>$value) { $this->db->bindParam(':'.$key, $value); }
+        return (bool)$this->db->fetchFirstArray();
+    }
+
+    private function saved(int $mid): array
+    {
+        return ['status'=>'ok','mid'=>$mid,'share_url'=>self::loadOwned($mid, $this->uid)['share_url'] ?? null];
     }
 
     public function update($content, $where) { throw new HttpException(405, 'Use the saved-map form.'); }

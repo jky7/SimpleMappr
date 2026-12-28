@@ -144,6 +144,38 @@ test('empty save title can be corrected without reopening the dialog',t=>{
  e.p.setFormOptions=()=>{};e.$.ajax=()=>{requests++;};e.p.mapSave();buttons[0].click.call(e.$('#mapSave')[0]);
  e.$('#m-mapSaveTitle').val('Corrected');buttons[0].click.call(e.$('#mapSave')[0]);assert.equal(requests,1);
 });
+test('saving updates only the open map, and another map with the title is replaced only after a yes',t=>{
+ const e=finish(t,editor());let buttons;const requests=[],errors=[];
+ e.$.fn.dialog=function(options){if(typeof options==='object')buttons=options.buttons;return this;};
+ e.$.fn.slider=function(){return this;};
+ for(const name of ['setFormOptions','showSpinner','hideSpinner','loadMapList','activateEmbed','showMap','bindStorage','tabSelector','toggleUndo','toggleRedo','resetJbbox','mapRebuild','clearZone','restorePreviewWidth'])e.p[name]=()=>{};
+ e.p.showErrorMessage=message=>errors.push(message);
+ e.$.ajax=options=>{requests.push(options);return {abort(){}};};
+ const save=title=>{e.$('#m-mapSaveTitle').val(title);e.p.mapSave();buttons[0].click.call(e.$('#mapSave')[0]);return new URLSearchParams(requests.at(-1).data);};
+ const document=title=>({...e.p.readDocument(),save:{title}});
+ e.p.loadMap(e.$('<a data-id="1038">')[0]);requests.at(-1).success({status:'ok',mid:1038,map:document('Ontario sites'),share_url:null});
+ let body=save('Ontario sites');assert.equal(body.get('save[mid]'),'1038');assert.equal(body.get('save[title]'),'Ontario sites');assert.equal(body.has('save[replace]'),false);
+ assert.deepEqual(Object.keys(e.p.readDocument().save),['title'],'the map id stays out of the document');
+ requests.at(-1).success({status:'ok',mid:1038,share_url:null});
+ // Undo within the opened map keeps it. Undo past its start, even to a document with the same title, forgets it.
+ e.p.renderHistory=(value,commit)=>commit();
+ const start=e.p.vars.documentStart,store=e.w.SimpleMapprStorage;store.flush();
+ store.set('do-'+(start-5),document('Ontario sites'));store.set('do-'+start,document('Ontario sites'));store.set('do-'+(start+5),document('Ontario sites'));
+ e.p.mapUndo();assert.equal(e.p.vars.openedMap,1038);
+ e.p.mapUndo();assert.equal(e.p.vars.openedMap,null);
+ // Saved after that undo, then redone into the newer document.
+ e.p.vars.openedMap=5;e.p.mapRedo();assert.equal(e.p.vars.openedMap,null);
+ e.p.mapNew();body=save('ontario sites');assert.equal(body.has('save[mid]'),false);
+ const sent=requests.length;requests.at(-1).error({status:409,responseJSON:{error:'taken'}});
+ assert.equal(requests.length,sent,'nothing is sent before the answer');assert.deepEqual(errors,[]);
+ buttons[1].click.call(e.$('body')[0]);assert.equal(requests.length,sent,'Cancel sends nothing');
+ buttons[0].click.call(e.$('body')[0]);body=new URLSearchParams(requests.at(-1).data);
+ assert.equal(body.get('save[replace]'),'1');assert.equal(body.get('save[title]'),'ontario sites');
+ requests.at(-1).success({status:'ok',mid:1038,share_url:null});assert.equal(e.p.vars.openedMap,1038);
+ e.p.mapNew();assert.equal(e.p.vars.openedMap,null);
+ save('Slow');const slow=requests.at(-1);e.p.mapNew();slow.success({status:'ok',mid:7,share_url:null});
+ assert.equal(e.p.vars.openedMap,null,'a late answer belongs to the map that was saved, not the new one');
+});
 test('Tab and Enter remain available to inputs and form submit previews',t=>{
  const e=finish(t,editor());let rendered=0;e.p.missingFieldSetTitle=()=>false;e.p.destroyRedo=()=>{};e.p.showMap=()=>{rendered++;};e.p.tabSelector=()=>{};
  e.p.disableDefaultButtons();const event=e.$.Event('keypress',{which:9,keyCode:9});e.$('#m-mapSaveTitle').trigger(event);assert.equal(event.isDefaultPrevented(),false);
@@ -606,4 +638,55 @@ test('clearZone restores distinct default colours on empty layers',t=>{
  e.p.clearZone(e.$('#fieldSetsPoints').children());
  const colours=Array.from(e.$('#fieldSetsPoints input.colorPicker'),n=>n.value);
  assert.equal(new Set(colours).size,3);
+});
+
+test('Classic preview layout clamps actionsBar to container, positions mapTools beside custom sizes, and resets on New/Rebuild',t=>{
+ const e=viewportEditor(t);
+ Object.defineProperty(e.w.document.documentElement,'clientWidth',{value:1733});
+ Object.defineProperty(e.w.document.documentElement,'clientHeight',{value:1029});
+ e.$('body').append('<div id="map-preview"><div id="mapWrapper"><div id="actionsBar"></div><div id="map"><div id="mapToolsCollapse"><a href="#">Toggle</a></div></div><div id="mapTools"></div></div></div><div id="origin-selector"></div>');
+ // Mock #mapWrapper innerWidth (1715px inside padded page chrome).
+ e.$.fn.innerWidth=function(){return this[0]&&this[0].id==='mapWrapper'?1715:0;};
+
+ // Wide Slide size (1314x740) fits next to #mapTools on a 1715px container without collapsing it.
+ e.p.restorePreviewWidth(1314,740);
+ assert.equal(e.$('#mapToolsCollapse').hasClass('mapTools-collapsed'),false);
+ assert.equal(e.$('#mapTools').css('left'),'1334px');
+ assert.equal(e.$('#actionsBar').width(),1324);
+
+ // Narrow One column size (440x372) keeps actionsBar >= 520px and slides #mapTools next to it.
+ e.p.restorePreviewWidth(440,372);
+ assert.equal(e.$('#mapToolsCollapse').hasClass('mapTools-collapsed'),false);
+ assert.equal(e.$('#actionsBar').width(),520);
+ assert.equal(e.$('#mapTools').css('left'),'540px');
+
+ // Expanded / oversized size never lets actionsBar exceed #mapWrapper (1715px) and keeps toggle reachable.
+ e.p.restorePreviewWidth(1800,1000);
+ assert.equal(e.$('#mapToolsCollapse').hasClass('mapTools-collapsed'),true);
+ assert.equal(e.$('#actionsBar').width(),1715);
+ assert.equal(e.$('#mapToolsCollapse').css('left'),'1689px');
+
+ // Clicking New resets size, expands #mapTools, clears Beta full-screen flag, and Rebuild clears origin.
+ e.w.localStorage.setItem('simplemappr.canvas.screen',JSON.stringify({w:900,h:450}));
+ e.$('#origin').val('-96');e.$('#origin-selector').show();
+ e.p.mapNew();
+ assert.equal(e.$('#width').val(),'900');assert.equal(e.$('#height').val(),'450');
+ assert.equal(e.$('#mapToolsCollapse').hasClass('mapTools-collapsed'),false);
+ assert.equal(e.$('#origin').val(),'');assert.equal(e.$('#origin-selector').css('display'),'none');
+ assert.equal(e.w.localStorage.getItem('simplemappr.canvas.screen'),null);
+});
+
+test('Classic startup migrates legacy Beta full-screen dimensions back to 900x450 while preserving Beta screen preference',t=>{
+ const e=viewportEditor(t);
+ e.$('body').append('<div id="map-preview"><div id="mapWrapper"><div id="actionsBar"></div><div id="map"><div id="mapToolsCollapse"><a href="#">Toggle</a></div></div><div id="mapTools"></div></div></div>');
+ e.w.SimpleMapprStorage.current({schema_version:1,projection:'epsg:4326',projection_map:'epsg:4326',bbox_map:'-140,15,-50,68',bbox_rubberband:'100,100,1500,800',width:1733,height:1029,layers:{countries:'on',relief:'on'}});
+ e.w.localStorage.setItem('simplemappr.canvas.screen','1733x1029');
+ e.p.vars.storageInitialized=false;
+ e.p.bindStorage();
+ assert.equal(e.$('#width').val(),'900');
+ assert.equal(e.$('#height').val(),'450');
+ assert.equal(e.$('#bbox_rubberband').val(),'');
+ assert.equal(e.$('#mapToolsCollapse').hasClass('mapTools-collapsed'),false);
+ assert.deepEqual(JSON.parse(e.w.localStorage.getItem('simplemappr.canvas.screen')),{w:900,h:450});
+ assert.deepEqual([e.w.SimpleMapprStorage.current().width,e.w.SimpleMapprStorage.current().height],[900,450],'migrated dimensions persist immediately before async render completes');
 });

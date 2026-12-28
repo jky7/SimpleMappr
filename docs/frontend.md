@@ -27,7 +27,7 @@ The build writes `public/build/manifest.json` with content-hashed JS, CSS, image
 
 They are two interfaces to the same application: both share the renderer, the map document, browser storage and undo timeline, and the core frontend modules in `canvas/src/` (bundled into `MapCore` for the classic editor), so the same settings produce the same picture, pixel for pixel, on screen and in downloads. `Tests/browser/canvas.mjs` compares both. What keeps them equal:
 
-- Neither editor draws the map itself. Both request single-round-trip previews (`inline_preview=1`, plus `prefer_fast_relief=1` on relief layers for progressive close-zoom terrain) from `POST /application.json` and download from the same routes. While you drag or zoom, both move the last picture with a bounded in-memory cache of recent server pictures for the same map style behind it (up to 12 frames within 24 megapixels, always keeping one) plus an optional off-screen surroundings backdrop when idle, then swap cleanly to the single settled server picture once loaded. On displays with `devicePixelRatio > 1`, both editors send `preview_scale` (capped to 2× and 8.5 MP) so previews render at native device pixels while keeping logical CSS sizes and identical output at `1×`.
+- Neither editor draws the map itself. Both request single-round-trip previews (`inline_preview=1`, plus `prefer_fast_relief=1` on relief layers for progressive close-zoom terrain) from `POST /application.json` and download from the same routes. Vector maps stream as lossless PNG, while interactive relief previews encode via `/usr/local/bin/simplemappr-encode-preview` to 4:4:4 JPEG (no chroma subsampling) for smaller transfers without coastline blur; all downloads stay lossless. While you drag or zoom, both move the last picture with a bounded in-memory cache of recent server pictures for the same map style behind it (up to 12 frames within 24 megapixels, always keeping one) plus an optional off-screen surroundings backdrop when idle, then swap cleanly to the single settled server picture once loaded. On displays with `devicePixelRatio > 1`, both editors send `preview_scale` (capped to 2× and 4 MP) so previews render at native device pixels while keeping logical CSS sizes and identical output at `1×`.
 - `mapForm` in `canvas/src/document.ts` builds the canvas editor's request. The server draws layers in the order it receives them, so they are sent in the order of `shapefiles.yml`: layers, labels, then `grid`. Coordinates and drawings use CRLF line ends, as a classic form does.
 - An angle (central longitude) is converted by the server, and each conversion zooms out a little. Both editors therefore send every new angle from the view the first change started from (`Doc.start` in `store.ts`; `angleStart` in `simplemappr.js`), and the canvas editor's reset button puts that view back.
 - `download_factor` defaults to 3× in both editors and changes relative line and symbol size in every format, SVG included. Both clamp the requested factor to the server's pixel budget (`allowed()`), send `print_width` (mm) for Word exports, and stamp printed dimensions onto PNG, JPEG, TIFF and SVG downloads via `filemeta.ts` without modifying pixels.
@@ -56,7 +56,7 @@ They are two interfaces to the same application: both share the renderer, the ma
 - `coords.ts` is a port of `Utility::makeCoordinates`, so both editors can flag invalid coordinate rows before the server does. Change both together. PHPUnit and the Node tests read the same `Tests/fixtures/coordinates.json`.
 - `regions.ts` only splits the list. `src/PlaceNames.php` decides which places a name shades, for both editors.
 - Printed sizes assume 900 px is 174 mm. Text and symbols keep their size when the figure size changes.
-- Full screen / collapsed panel is an ordinary map size: `windowSize()` follows the window dimensions (capped at 5000 × 4000 px) when the window resizes. It is saved as plain width and height, and `simplemappr.canvas.screen` in the browser remembers that the canvas working copy should follow. A map opened from a file or My Maps keeps its own size.
+- Full screen is per-editor UI state: Beta follows the window dimensions (`windowSize()`, capped at 5000 × 4000 px) while keeping the map's underlying figure size in the shared browser copy (`simplemappr.canvas.screen` remembers the figure size that should re-enter full screen when returning to `/beta`), so switching from Beta full screen to Classic opens Classic in its normal tabbed layout with Settings visible instead of overflowing. Explicit printed figure sizes (Standard, One column, Full page, Slide, custom mm) and maps opened from a file or My Maps keep their own size in both editors. Classic's own expand toggle (`#mapToolsCollapse`) fits to `#mapWrapper`'s inner dimensions without clipping `#actionsBar`, and Classic's `New` button resets size and restores `#mapTools`.
 - The map's place never depends on the sidebar. A wider sidebar slides over it, and only the controls make way.
 - Word gets its size from `print_width` (mm), sent by both editors and limited to the page margins. PowerPoint fits the slide.
 - `persist.ts` writes the browser copy and shared 20-step undo/redo timeline (`editor-storage.js` `timeline()`/`saveTimeline()`) only after a change made in that tab, so an idle tab can't overwrite newer work. It pads each kind of layer to three rows with default colours, because the classic editor reads its empty rows from there.
@@ -85,6 +85,22 @@ They are two interfaces to the same application: both share the renderer, the ma
 - It never stores CSRF tokens, passwords, sessions or download fields.
 - Only a signed-in owner can migrate old unscoped `do-*`/`undo-*` history. Guests never adopt it.
 - When storage is full, the oldest undo entries are dropped first. If storage is unavailable, state is kept in memory.
+
+## Saving to My Maps
+
+A person's map titles are unique, ignoring case and accents. `POST /usermap` never replaces a map silently:
+
+- `save[mid]` is the map open in the editor. While its title is unchanged, the save updates it in place and its share link shows the new version. This is also how to change a title's capitals.
+- Any other save creates a new map: a new title, no `save[mid]`, or a map that has since been deleted.
+- If another map has the title, the server answers 409 and saves nothing. Both editors then ask "Replace the saved map?" and send `save[replace]=1` only after a yes. The replaced map keeps its id and share link.
+- Settings files imported in My Maps always create a map, so a title already in use is refused.
+
+`save[mid]` and `save[replace]` are request fields, never part of the map document.
+
+An editor must never decide which map is open from its title, because two documents can share one. Both editors forget the open map on New, on opening a settings file and on undo past any of those, and ignore a save's answer if another document was started meanwhile:
+
+- Classic keeps it in memory (`vars.openedMap`, `vars.documentStart`), so it asks once after a page reload.
+- Beta marks each document with `line` (`store.ts`) and remembers the open map across reloads only while the browser copy is exactly the one it wrote (`copyMark` in `persist.ts`). Work in the classic editor changes that copy, so Beta then asks once.
 
 ## Importing
 

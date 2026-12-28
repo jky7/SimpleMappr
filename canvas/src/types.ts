@@ -13,6 +13,10 @@ export type Doc = {
   gridspace: string; hideGridLabels: boolean; thickness: number;
   projection: string; origin: string;
   width: number; height: number; rotation: number;
+  /** When set, this snapshot is displayed in Beta full screen; holds the underlying figure size kept in shared storage. */
+  full?: { width: number; height: number };
+  /** Which document this is a version of. New, Open and a page load start another. Never saved. */
+  line?: number;
   /** The view: bounds, and the projection and origin they are measured in. The three always travel together. */
   bbox: string; bboxProjection: string; bboxOrigin: string;
   /** The view before a run of angle or size changes. Each one starts from it, so they do not add up. Moving the map ends the run. */

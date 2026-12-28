@@ -41,10 +41,12 @@ export const queryRegion = (form: URLSearchParams) => json<string[]>('/query', p
 export type SavedMap = { mid: number; title: string; created: number; updated: number | null; sid: number | null; share: string | null };
 export const listMaps = () => json<SavedMap[]>('/usermap.json');
 export const openMap = (mid: number) => json<{ map: unknown; title: string; share_url: string | null }>(`/usermap/${mid}.json`);
-export function saveMap(map: Record<string, any>) {
+/** `mid` is the open map, updated in place while its title is unchanged. Without `replace`, a title another map has is a 409. */
+export function saveMap(map: Record<string, any>, mid?: number, replace = false) {
   const f = new URLSearchParams();
   const put = (name: string, v: any) => { if (v !== null && typeof v === 'object') for (const [k, x] of Object.entries(v)) put(`${name}[${k}]`, x); else f.set(name, String(v)); };
   for (const [k, v] of Object.entries(map)) if (k !== 'schema_version') put(k, v);
+  if (mid) f.set('save[mid]', String(mid)); if (replace) f.set('save[replace]', '1');
   return json<{ mid: number; share_url: string | null }>('/usermap', post(f));
 }
 export const deleteMap = (mid: number) => json('/usermap/' + mid, { method: 'DELETE' });

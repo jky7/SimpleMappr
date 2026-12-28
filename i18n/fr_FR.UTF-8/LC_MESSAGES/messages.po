@@ -1582,8 +1582,8 @@ msgid "Natural Earth greyscale relief with darker water."
 msgstr "Relief en niveaux de gris Natural Earth avec des eaux plus sombres."
 
 #: views/about.html
-msgid "December 27, 2026"
-msgstr "27 décembre 2026"
+msgid "December 28, 2026"
+msgstr "28 décembre 2026"
 
 msgid "Improvements: Faster map drawing and detailed terrain loading."
 msgstr "Améliorations : Dessin des cartes et chargement du terrain détaillé plus rapides."
@@ -1602,6 +1602,9 @@ msgstr "Améliorations : détection automatique de l'encodage des fichiers impor
 
 msgid "Improvements: Downloads now start at 3X and record their printed size."
 msgstr "Améliorations : les téléchargements sont désormais réglés sur 3X par défaut et enregistrent leur taille d'impression."
+
+msgid "Improvements: Saving now asks before replacing another of your maps with the same title."
+msgstr "Améliorations : l'enregistrement demande désormais confirmation avant de remplacer une autre de vos cartes portant le même titre."
 
 msgid "December 26, 2026"
 msgstr "26 décembre 2026"
@@ -1631,6 +1634,9 @@ msgstr "Le déplacement et le zoom sont plus fluides, et l'annulation couvre 20 
 msgid "New layers get their own colours, and importing files is easier."
 msgstr "Les nouvelles couches ont leurs propres couleurs, et l'importation de fichiers est plus simple."
 
+msgid "Saving asks before replacing another map with the same title."
+msgstr "L'enregistrement demande confirmation avant de remplacer une autre carte portant le même titre."
+
 msgid "Fixes for coordinates, country shading and some projections."
 msgstr "Corrections pour les coordonnées, la coloration des pays et certaines projections."
 
@@ -1639,3 +1645,15 @@ msgstr "Voir les nouveautés"
 
 msgid "Got it"
 msgstr "Compris"
+
+msgid "Replace it"
+msgstr "Remplacer"
+
+msgid "Replace the saved map?"
+msgstr "Remplacer la carte enregistrée ?"
+
+msgid "You already have a map called"
+msgstr "Vous avez déjà une carte nommée"
+
+msgid "Saving this one will replace it. To keep both, give this map another title."
+msgstr "Enregistrer celle-ci la remplacera. Pour garder les deux, donnez un autre titre à cette carte."

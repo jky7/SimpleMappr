@@ -137,7 +137,7 @@ final class ApplicationHttpTest extends TestCase
             self::assertLessThan(strpos($body, '<details class="update-history">'), strpos($body, $locale === 'fr_FR' ? '24 octobre 2026' : 'October 24, 2026'), 'the 2026 entries come before the toggle');
             self::assertGreaterThan(strpos($body, '<details class="update-history">'), strpos($body, $locale === 'fr_FR' ? '8 mai, 2018' : 'May 8, 2018'), 'the 2018 entries are inside the toggle');
             self::assertStringContainsString('<h2 id="about-whats-new" tabindex="-1">', $body, 'the update box moves focus here');
-            self::assertLessThan(strpos($body, $locale === 'fr_FR' ? '26 décembre 2026' : 'December 26, 2026'), strpos($body, $locale === 'fr_FR' ? '27 décembre 2026' : 'December 27, 2026'), 'newest entry first');
+            self::assertLessThan(strpos($body, $locale === 'fr_FR' ? '26 décembre 2026' : 'December 26, 2026'), strpos($body, $locale === 'fr_FR' ? '28 décembre 2026' : 'December 28, 2026'), 'newest entry first');
             self::assertStringContainsString($locale === 'fr_FR' ? 'Chargement plus rapide des fonds de carte déjà consultés.' : 'Previously viewed base maps load faster.', $body);
             self::assertStringNotContainsString($locale === 'fr_FR' ? 'Relief ombré plus lisse' : 'Smoother shaded relief', $body, 'that change was reverted');
             self::assertStringNotContainsString('In the Wild', $body);

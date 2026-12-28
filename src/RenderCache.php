@@ -196,6 +196,6 @@ final class RenderCache
             return implode(',', $parts);
         };
         $directories = [ROOT.'/src', ROOT.'/src/Mappr', ROOT.'/src/Mappr/Application', ROOT.'/config', ROOT.'/mapserver', ROOT.'/mapserver/maps'];
-        return $version = hash('sha256', implode('|', array_merge([getenv('SIMPLEMAPPR_ASSET_PROFILE') ?: '', getenv('SIMPLEMAPPR_DETAILED_RELIEF') ?: ''], array_map($stamp, $directories))));
+        return $version = hash('sha256', implode('|', array_merge([getenv('SIMPLEMAPPR_ASSET_PROFILE') ?: '', getenv('SIMPLEMAPPR_DETAILED_RELIEF') ?: '', RenderedImage::hasPreviewEncoder() ? 'enc1' : 'enc0'], array_map($stamp, $directories))));
     }
 }

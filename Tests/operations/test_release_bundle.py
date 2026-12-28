@@ -5,6 +5,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -203,6 +204,26 @@ class BundleBoundaryTest(unittest.TestCase):
             self.inspect_source(bundle.parse_env(ENV), bundle.parse_env(ENV) | {'SIMPLEMAPPR_DETAILED_RELIEF': '1'})
         _, active = self.restore_fixture({'SIMPLEMAPPR_DETAILED_RELIEF': '1'})
         self.assertEqual(active['SIMPLEMAPPR_DETAILED_RELIEF'], '1')
+
+    def test_native_helpers_build_switch_is_accepted_and_preserved(self):
+        with self.assertRaises(bundle.OperationError):
+            bundle.parse_env(ENV + b'\nSIMPLEMAPPR_NATIVE_HELPERS=off\n')
+        _, active = self.restore_fixture({'SIMPLEMAPPR_NATIVE_HELPERS': '0'})
+        self.assertEqual(active['SIMPLEMAPPR_NATIVE_HELPERS'], '0')
+
+    def test_every_compose_setting_is_accepted_in_the_deployment_configuration(self):
+        compose = (bundle.ROOT / 'compose.yaml').read_text()
+        self.assertEqual(set(re.findall(r'\$\{(SIMPLEMAPPR_[A-Z_]+)', compose)) - bundle.ENV_KEYS, set())
+
+    def test_memory_settings_are_validated_and_preserved(self):
+        sizes = {'SIMPLEMAPPR_APP_MEMORY': '3g', 'SIMPLEMAPPR_DB_MEMORY': '1024m', 'SIMPLEMAPPR_DB_BUFFER_POOL': '536870912'}
+        _, active = self.restore_fixture(sizes)
+        self.assertEqual({key: active[key] for key in sizes}, sizes)
+        bundle.parse_env(bundle.replace_values(ENV, dict.fromkeys(sizes, '')))
+        for key in sizes:
+            for bad in ('lots', '-1', '2 g', '2g --privileged'):
+                with self.assertRaises(bundle.OperationError, msg=key + bad):
+                    bundle.parse_env(bundle.replace_values(ENV, {key: bad}))
 
     def test_render_cache_switch_is_accepted_and_preserved(self):
         with self.assertRaises(bundle.OperationError):

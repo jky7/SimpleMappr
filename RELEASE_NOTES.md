@@ -1,6 +1,6 @@
 # Release Notes
 
-## Since v4.2 (December 27, 2026)
+## Since v4.2 (December 28, 2026)
 
 ### Maps & Relief
 - **Zoomed-out relief and ecoregions:** Removed the overview sidecars and bilinear resampling added in #71 and #74, so these layers draw from the original sources again. `assets-init` deletes the old sidecars on upgrade (#79).
@@ -13,6 +13,7 @@
 - **Longer undo:** Undo and redo go back 20 steps, including pan and zoom (#83).
 - **Layers and imports:** New layers get distinct colours, imports detect the text encoding and merge groups with the same title, and unreadable coordinate rows are flagged (#83).
 - **Downloads:** The default size is now 3×, and PNG, JPEG, TIFF, SVG and Word files record their printed size (#83).
+- **Safer saving:** Saving asks before replacing another of your saved maps with the same title (#87).
 
 ### Performance
 - **Faster detailed terrain:** Relief tiles download up to 32 at a time, a compiled multi-threaded helper composites colour tiles ahead of drawing, and nearby tiles are prefetched after a full-detail preview (#73, #74, #76, #77).

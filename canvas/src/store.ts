@@ -19,8 +19,8 @@ export type State = {
   tab: 'data' | 'table' | 'style'; sheet: boolean; dialog: string;
   /** A drag, pinch or wheel turn is under way: the next render waits for it to end. */
   moving: boolean;
-  /** The room the window has for the map, and the map size that last filled it, as "1920x1080". */
-  room: { w: number; h: number }; screen: string;
+  /** The room the window has for the map. */
+  room: { w: number; h: number };
   /** The saved map this document came from, and the document as it was saved. */
   saved: { mid: number; title: string; share: string | null } | null; savedText: string;
   edit: (fn: (d: Doc) => Partial<Doc>, key?: string) => void;
@@ -30,10 +30,15 @@ export type State = {
   add: (kind: Kind, p?: Partial<PointLayer & AreaLayer>) => string | null; remove: (kind: Kind, id: string) => void;
   set: (p: Partial<State>) => void;
 };
+let lines = 0;
+/** Marks a document as a new one. Its edits keep the mark. */
+export const newLine = (d: Doc): Doc => ({ ...d, line: ++lines });
+/** Undo and redo can cross into another document, which must not update the saved map. */
+const stillOpen = (s: State, to: Doc) => s.doc.line === to.line ? s.saved : null;
 const fresh = { future: [] as Doc[], stamp: { key: '', at: 0 }, sel: null, hover: null, focus: null, tool: 'move' as Tool };
 
 export const useStore = create<State>((set, get) => ({
-  doc: blankDoc(), echo: null, past: [], ...fresh, tab: 'data', sheet: false, dialog: '', moving: false, room: { w: 0, h: 0 }, screen: '', saved: null, savedText: '',
+  doc: blankDoc(), echo: null, past: [], ...fresh, tab: 'data', sheet: false, dialog: '', moving: false, room: { w: 0, h: 0 }, saved: null, savedText: '',
   // Edits with the same key inside 800 ms are one undo step: a slider drag, a word typed.
   edit: (fn, key = '') => set(s => {
     const now = Date.now(), join = key !== '' && key === s.stamp.key && now - s.stamp.at < 800;
@@ -50,10 +55,10 @@ export const useStore = create<State>((set, get) => ({
     if (s.doc.bbox !== sent.bbox || s.doc.bboxProjection !== sent.bboxProjection || s.doc.bboxOrigin !== sent.bboxOrigin || s.doc.projection !== projection) return s;
     const echo = { ...s.doc, bbox, bboxProjection: projection, bboxOrigin: origin, rotation: s.doc.rotation === sent.rotation ? rotation : s.doc.rotation }; return { doc: echo, echo };
   }),
-  // A map that is opened keeps its own size, so it fills the window only when it has the window's size.
-  load: (doc, saved = null) => set(s => ({ ...fresh, past: [...s.past.slice(-18), s.doc], doc, saved, screen: sizeKey(doc) === sizeKey(windowSize(s.room)) ? sizeKey(doc) : '' })),
-  undo: () => set(s => { const p = s.past.at(-1); return p ? { doc: p, past: s.past.slice(0, -1), future: [s.doc, ...s.future], stamp: { key: '', at: 0 } } : s; }),
-  redo: () => set(s => { const f = s.future[0]; return f ? { doc: f, future: s.future.slice(1), past: [...s.past, s.doc], stamp: { key: '', at: 0 } } : s; }),
+  // A map that is opened keeps its own size rather than inheriting Beta's full-screen mode.
+  load: (doc, saved = null) => set(s => ({ ...fresh, past: [...s.past.slice(-18), s.doc], doc: newLine({ ...doc, full: undefined }), saved })),
+  undo: () => set(s => { const p = s.past.at(-1); return p ? { doc: p, saved: stillOpen(s, p), past: s.past.slice(0, -1), future: [s.doc, ...s.future], stamp: { key: '', at: 0 } } : s; }),
+  redo: () => set(s => { const f = s.future[0]; return f ? { doc: f, saved: stillOpen(s, f), future: s.future.slice(1), past: [...s.past, s.doc], stamp: { key: '', at: 0 } } : s; }),
   patch: (kind, id, p, key) => get().edit(d => ({ [kind]: (d[kind] as (PointLayer | AreaLayer)[]).map(l => l.id === id ? { ...l, ...p } : l) }), key ?? `${id}:${Object.keys(p)}`),
   add: (kind, p = {}) => {
     if (get().doc[kind].length >= config.maxLayers) return null;
@@ -102,23 +107,25 @@ export function wholeView() {
   const b = fitted(frameOf(d), edge, .01); if (b) act().view(b);
 }
 
-export const isFull = (s: State) => s.screen !== '' && s.screen === sizeKey(s.doc);
+export const isFull = (s: State) => Boolean(s.doc.full);
 /** The whole view stays visible: the same box is fitted to the new shape, exactly as the server would. */
 function resized(d: Doc, width: number, height: number): Doc {
   const from = startOf(d), to: Doc = { ...d, ...from.view, width, height, crop: '', start: from };
   return settled(to) ? { ...to, bbox: startedFrom(to, from, to.bboxOrigin) ?? to.bbox } : to;
 }
 export function setSize(width: number, height: number) {
-  const d = act().doc; if (width !== d.width || height !== d.height) act().edit(() => resized(d, width, height));
+  const d = act().doc; if (width !== d.width || height !== d.height || d.full) act().edit(() => ({ ...resized(d, width, height), full: undefined }));
 }
 export function fillWindow() {
   const s = act(), to = windowSize(s.room); if (!s.room.w) return;
-  setSize(to.width, to.height); s.set({ screen: sizeKey(to), sheet: false });
+  const d = s.doc, full = d.full ?? { width: d.width, height: d.height };
+  if (to.width !== d.width || to.height !== d.height || !d.full) act().edit(() => ({ ...resized(d, to.width, to.height), full }));
+  act().set({ sheet: false });
 }
 /** A map that fills the window goes on filling it when the window changes. That is not an edit, so undo skips it. */
 export function followWindow() {
-  const s = act(), to = windowSize(s.room), screen = sizeKey(to); if (!isFull(s) || screen === s.screen) return;
-  const fit = (d: Doc) => sizeKey(d) === s.screen ? resized(d, to.width, to.height) : d, doc = fit(s.doc);
-  s.set({ doc, echo: doc, past: s.past.map(fit), future: s.future.map(fit), screen });
+  const s = act(), to = windowSize(s.room); if (!s.room.w || !s.doc.full || sizeKey(s.doc) === sizeKey(to)) return;
+  const fit = (d: Doc) => d.full ? { ...resized(d, to.width, to.height), full: d.full } : d, doc = fit(s.doc);
+  s.set({ doc, echo: doc, past: s.past.map(fit), future: s.future.map(fit) });
 }
 export { WORLD };

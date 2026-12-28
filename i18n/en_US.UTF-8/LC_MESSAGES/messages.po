@@ -1288,7 +1288,7 @@ msgid "Natural Earth greyscale relief with darker water."
 msgstr ""
 
 #: views/about.html
-msgid "December 27, 2026"
+msgid "December 28, 2026"
 msgstr ""
 
 msgid "Improvements: Faster map drawing and detailed terrain loading."
@@ -1308,6 +1308,9 @@ msgstr "Improvements: Automatic text encoding for imported files, distinct colou
 
 msgid "Improvements: Downloads now start at 3X and record their printed size."
 msgstr "Improvements: Downloads now start at 3X and record their printed size."
+
+msgid "Improvements: Saving now asks before replacing another of your maps with the same title."
+msgstr "Improvements: Saving now asks before replacing another of your maps with the same title."
 
 msgid "December 26, 2026"
 msgstr ""
@@ -1337,6 +1340,9 @@ msgstr "Dragging and zooming are smoother, and undo covers 20 steps."
 msgid "New layers get their own colours, and importing files is easier."
 msgstr "New layers get their own colours, and importing files is easier."
 
+msgid "Saving asks before replacing another map with the same title."
+msgstr "Saving asks before replacing another map with the same title."
+
 msgid "Fixes for coordinates, country shading and some projections."
 msgstr ""
 
@@ -1344,4 +1350,16 @@ msgid "See what's new"
 msgstr ""
 
 msgid "Got it"
+msgstr ""
+
+msgid "Replace it"
+msgstr ""
+
+msgid "Replace the saved map?"
+msgstr ""
+
+msgid "You already have a map called"
+msgstr ""
+
+msgid "Saving this one will replace it. To keep both, give this map another title."
 msgstr ""
