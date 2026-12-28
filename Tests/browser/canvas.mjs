@@ -171,12 +171,41 @@ for(const name of (process.env.SIMPLEMAPPR_BROWSERS||'chromium,firefox').split('
    await page.getByRole('button',{name:'Dark mode'}).click();await expect.poll(desk).toBe(night);await page.context().close();
   });
   await check('full screen',async()=>{
-   const page=await visit('canvas',document(maps[2],'png')),before=await pixels(page,'img.picture'),size=label=>page.getByRole('radio',{name:label}),fills=async(width,height)=>{await expect.poll(()=>page.evaluate(()=>{const image=document.querySelector('img.picture');return `${image.naturalWidth}x${image.naturalHeight}`;})).toBe(`${width}x${height}`);await page.locator('#figure[data-ready=true] img.picture').waitFor();expect(await page.locator('#figure').boundingBox()).toEqual({x:0,y:0,width,height});};
+   const page=await visit('canvas',document(maps[2],'png')),before=await pixels(page,'img.picture'),size=label=>page.getByRole('radio',{name:label}),fills=async(width,height)=>{await expect.poll(()=>page.evaluate(()=>{const image=document.querySelector('img.picture');return image?`${image.naturalWidth}x${image.naturalHeight}`:'';})).toBe(`${width}x${height}`);await page.locator('#figure[data-ready=true] img.picture').waitFor();expect(await page.locator('#figure').boundingBox()).toEqual({x:0,y:0,width,height});};
    await page.locator('.strip-b').first().click();await size(/^Full screen/).click();await fills(1365,900);await page.keyboard.press('Escape');await expect(page.locator('aside.panel')).toBeHidden();await page.waitForTimeout(500);
    const {violations}=await new AxeBuilder({page}).withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa']).analyze();expect(violations.map(({id,nodes})=>[id,nodes[0].target])).toEqual([]);await page.screenshot({path:path.join(output,`${name}-canvas-full.png`)});
-   const stored=await page.evaluate(()=>JSON.parse(localStorage.getItem('simplemappr.editor.v1.guest')).current),classic=await visit('classic',stored);expect(await pixels(page,'img.picture')).toEqual(await pixels(classic,'#mapOutputImage'));await classic.context().close();
    await page.setViewportSize({width:1100,height:700});await fills(1100,700);await page.getByRole('button',{name:'Data',exact:true}).click();await expect(page.locator('aside.panel')).toBeVisible();await page.setViewportSize({width:1365,height:900});await fills(1365,900);
-   await page.locator('.strip-b').first().click();await size(/^Standard/).click();await expect.poll(async()=>(await pixels(page,'img.picture')).hash).toBe(before.hash);await page.context().close();
+   await page.locator('.strip-b').first().click();await size(/^Standard/).click();await expect.poll(async()=>(await pixels(page,'img.picture')).hash).toBe(before.hash);
+   // Full screen is Beta UI state: switching to Classic opens Classic in its clean 900x450 layout with Settings open and Download unclipped, and returning to Beta restores full screen.
+   await size(/^Full screen/).click();await fills(1365,900);await page.keyboard.press('Escape');
+   await expect.poll(()=>page.evaluate(()=>localStorage.getItem('simplemappr.canvas.screen'))).toBe('{"w":900,"h":450}');
+   const stored=await page.evaluate(()=>JSON.parse(localStorage.getItem('simplemappr.editor.v1.guest')).current);
+   expect([stored.width,stored.height]).toEqual([900,450]);
+   await page.goto(site+'/');await page.waitForFunction(()=>/^blob:/.test(document.querySelector('#mapOutputImage').getAttribute('src'))&&document.querySelector('#mapOutput').getAttribute('aria-busy')!=='true');
+   await expect(page.locator('#mapTools')).toBeVisible();
+   const classicLayout=await page.evaluate(()=>({barRight:Math.round(document.querySelector('#actionsBar').getBoundingClientRect().right),dlRight:Math.round(document.querySelector('#actionsBar a.toolsDownload').getBoundingClientRect().right),imgW:document.querySelector('#mapOutputImage').naturalWidth,imgH:document.querySelector('#mapOutputImage').naturalHeight}));
+   expect([classicLayout.imgW,classicLayout.imgH]).toEqual([900,450]);
+   expect(classicLayout.barRight).toBeLessThanOrEqual(1365);expect(classicLayout.dlRight).toBeLessThanOrEqual(1365);
+   // Returning to Beta restores Full screen automatically.
+   await page.goto(site+'/beta');await fills(1365,900);
+   // Explicit printed figure sizes carry over pixel-identically to Classic without clipping or sidebar overlap.
+   await page.locator('.strip-b').first().click();await size(/^One column/).click();await page.keyboard.press('Escape');
+   await expect.poll(()=>page.evaluate(()=>document.querySelector('img.picture')?.naturalWidth)).toBe(440);
+   await page.locator('#figure[data-ready=true] img.picture').waitFor();
+   await expect.poll(()=>page.evaluate(()=>JSON.parse(localStorage.getItem('simplemappr.editor.v1.guest')||'{}').current?.width)).toBe(440);
+   const oneCol=await pixels(page,'img.picture'),oneColDoc=await page.evaluate(()=>JSON.parse(localStorage.getItem('simplemappr.editor.v1.guest')).current);
+   const classicOneCol=await visit('classic',oneColDoc);
+   expect(await pixels(classicOneCol,'#mapOutputImage')).toEqual(oneCol);
+   const oneColBox=await classicOneCol.evaluate(()=>({barW:Math.round(document.querySelector('#actionsBar').getBoundingClientRect().width),toolsLeft:Math.round(document.querySelector('#mapTools').getBoundingClientRect().left)}));
+   expect(oneColBox.barW).toBeGreaterThanOrEqual(520);expect(oneColBox.toolsLeft).toBeGreaterThanOrEqual(540);expect(oneColBox.toolsLeft).toBeLessThan(600);
+   // Classic's own expand toggle fits cleanly inside #mapWrapper without clipping Download, and New resets back to 900x450 with Settings open.
+   await classicOneCol.locator('#mapToolsCollapse a').click();await classicOneCol.waitForFunction(()=>document.querySelector('#mapOutput').getAttribute('aria-busy')!=='true'&&document.querySelector('#mapOutputImage').naturalWidth>900);
+   await expect(classicOneCol.locator('#mapTools')).toBeHidden();
+   const expanded=await classicOneCol.evaluate(()=>({barRight:Math.round(document.querySelector('#actionsBar').getBoundingClientRect().right),dlRight:Math.round(document.querySelector('#actionsBar a.toolsDownload').getBoundingClientRect().right),toggleRight:Math.round(document.querySelector('#mapToolsCollapse').getBoundingClientRect().right)}));
+   expect(expanded.barRight).toBeLessThanOrEqual(1365);expect(expanded.dlRight).toBeLessThanOrEqual(1365);expect(expanded.toggleRight).toBeLessThanOrEqual(1365);
+   await classicOneCol.locator('#actionsBar a.toolsNew').click();await classicOneCol.waitForFunction(()=>document.querySelector('#mapOutput').getAttribute('aria-busy')!=='true'&&document.querySelector('#mapOutputImage').naturalWidth===900);
+   await expect(classicOneCol.locator('#mapTools')).toBeVisible();
+   await classicOneCol.context().close();await page.context().close();
   });
   await check('full screen pan keeps visited views behind the drag and clears on style edits',async()=>{
    const page=await visit('canvas',document({name:'pan',layers:['countries'],bbox_map:'-130,20,-50,60'},'png'));
