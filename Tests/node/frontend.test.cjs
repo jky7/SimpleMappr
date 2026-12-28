@@ -452,6 +452,17 @@ test('a second drag while the first render is pending continues from the slid im
  drag(e,'pointerup',110,100);
  assert.equal(e.requests.length,first+1);assert.equal(panOffset(e),'40,0','measured from the last rendered view');
 });
+test('a drag or wheel zoom can start on the blank part of the frame, but not beside a map at rest',t=>{
+ const e=draggableEditor(t),before=e.requests.length,blank=(type,x)=>e.$('#mapOutput').trigger(e.$.Event(type,{button:0,pointerId:1,pointerType:'mouse',clientX:x,clientY:100}));
+ const roll=()=>{const event=new e.w.WheelEvent('wheel',{deltaY:-100,clientX:800,clientY:100,bubbles:true,cancelable:true});e.$('#mapOutput')[0].dispatchEvent(event);return event.defaultPrevented;};
+ blank('pointerdown',800);blank('pointermove',700);blank('pointerup',700);
+ assert.equal(e.requests.length,before);assert.equal(tf(e),'');assert.equal(roll(),false,'the page scrolls there');
+ slide(e,[700,100],[100,100]);
+ blank('pointerdown',800);blank('pointermove',750);
+ assert.equal(tf(e),'translate(-650px,0px)');
+ blank('pointerup',750);assert.equal(panOffset(e),'-650,0');
+ assert.equal(roll(),true);
+});
 test('a render that arrives mid-drag keeps the slide and measures the rest from the new view',t=>{
  const e=draggableEditor(t);
  slide(e,[100,100],[130,100]);
