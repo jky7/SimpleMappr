@@ -151,7 +151,9 @@ button[disabled], button[disabled]:hover, button[disabled]:active{color:#666 !im
 #mapControls .thumb{position:absolute;width:32px;height:18px;border-radius:9px;color:#333;cursor:grab;transform:rotate(var(--map-rotation,0deg));}
 #mapControls .thumb svg{display:block;width:32px;height:18px;fill:currentColor;stroke:none;}
 #mapControls .thumb .arc{fill:none;stroke:currentColor;stroke-width:3.2;}
-#mapControls .thumb .halo{fill:none;stroke:#fff;stroke-width:5.5;stroke-linejoin:round;}
+#mapControls .thumb .halo{fill:none;stroke:#fff;stroke-width:5.2;stroke-linejoin:round;}
+#mapControls .thumb .halo.heads{stroke-width:2;}
+#wheel-overlay{mask-image:radial-gradient(circle,#000 24px,transparent 24.5px),conic-gradient(from calc(var(--map-rotation,0deg) + 25deg),#000 310deg,transparent 310deg);}
 #mapControls .thumb:hover{color:#176caf;}
 #mapControls .thumb:active{cursor:grabbing;}
 #mapControls .dot{display:none;}
