@@ -1288,10 +1288,34 @@ msgid "Natural Earth greyscale relief with darker water."
 msgstr ""
 
 #: views/about.html
+msgid "December 28, 2026"
+msgstr ""
+
+msgid "Improvements: Faster map drawing and detailed terrain loading."
+msgstr ""
+
+msgid "Improvements: Previously viewed base maps load faster."
+msgstr ""
+
+msgid "Improvements: Sharper previews on high-resolution screens, and crisper coastlines and borders when zoomed out."
+msgstr "Improvements: Sharper previews on high-resolution screens, and crisper coastlines and borders when zoomed out."
+
+msgid "Improvements: Smoother dragging and mouse-wheel zoom, and 20 steps of undo and redo, including pan and zoom."
+msgstr "Improvements: Smoother dragging and mouse-wheel zoom, and 20 steps of undo and redo, including pan and zoom."
+
+msgid "Improvements: Automatic text encoding for imported files, distinct colours for new layers, and a warning for coordinates that cannot be read."
+msgstr "Improvements: Automatic text encoding for imported files, distinct colours for new layers, and a warning for coordinates that cannot be read."
+
+msgid "Improvements: Downloads now start at 3X and record their printed size."
+msgstr "Improvements: Downloads now start at 3X and record their printed size."
+
+msgid "Improvements: Saving now asks before replacing another of your maps with the same title."
+msgstr "Improvements: Saving now asks before replacing another of your maps with the same title."
+
 msgid "December 26, 2026"
 msgstr ""
 
-msgid "Improvements: Smoother shaded relief when zoomed out, and closer-matched grey and colour terrain tones at close zoom (switching at a 200 km scale bar)."
+msgid "Improvements: Closer-matched grey and colour terrain tones at close zoom (switching at a 200 km scale bar)."
 msgstr ""
 
 msgid "Improvements: Faster Lambert projection maps, upgraded MapServer (8.6.7), and lower memory use on large downloads."
@@ -1301,6 +1325,31 @@ msgid "Improvements: Gentler mouse-wheel zoom, finer line widths (down to 0.5), 
 msgstr ""
 
 msgid "Bug fixes: Exact country and multi-part region shading, Unicode characters and lowercase hemispheres in coordinates and legends, full views in Australia Lambert and World Robinson, biodiversity hotspots in Lambert maps, and visible default styles for imported drawings."
+msgstr ""
+
+#: views/main.html
+msgid "SimpleMappr has been updated"
+msgstr ""
+
+msgid "Maps draw faster and look sharper on high-resolution screens."
+msgstr "Maps draw faster and look sharper on high-resolution screens."
+
+msgid "Dragging and zooming are smoother, and undo covers 20 steps."
+msgstr "Dragging and zooming are smoother, and undo covers 20 steps."
+
+msgid "New layers get their own colours, and importing files is easier."
+msgstr "New layers get their own colours, and importing files is easier."
+
+msgid "Saving asks before replacing another map with the same title."
+msgstr "Saving asks before replacing another map with the same title."
+
+msgid "Fixes for coordinates, country shading and some projections."
+msgstr ""
+
+msgid "See what's new"
+msgstr ""
+
+msgid "Got it"
 msgstr ""
 
 msgid "Replace it"

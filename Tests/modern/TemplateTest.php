@@ -22,6 +22,16 @@ final class TemplateTest extends TestCase
         self::assertGreaterThanOrEqual(31, $count);
     }
 
+    public function testTheUpdateBoxAndAboutStringsAreTranslatedIntoFrench(): void
+    {
+        $catalogue = (new Symfony\Component\Translation\Loader\PoFileLoader())->load(ROOT.'/i18n/fr_FR.UTF-8/LC_MESSAGES/messages.po', 'fr_FR')->all('messages');
+        preg_match('/<div id="whats-new".*?<\/div>/s', file_get_contents(ROOT.'/views/main.html'), $box);
+        self::assertNotEmpty($box);
+        preg_match_all('/"([^"\n]+)"\|trans/', $box[0].file_get_contents(ROOT.'/views/about.html'), $strings);
+        self::assertGreaterThan(20, count($strings[1]));
+        foreach ($strings[1] as $string) { self::assertNotSame('', $catalogue[$string] ?? '', $string); }
+    }
+
     public function testNoPageTemplateOverridesTheBaseStylesheetWithoutProvidingOne(): void
     {
         $pages = 0;

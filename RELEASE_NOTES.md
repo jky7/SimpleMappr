@@ -1,5 +1,25 @@
 # Release Notes
 
+## Since v4.2 (December 28, 2026)
+
+### Maps & Relief
+- **Zoomed-out relief and ecoregions:** Removed the overview sidecars and bilinear resampling added in #71 and #74, so these layers draw from the original sources again. `assets-init` deletes the old sidecars on upgrade (#79).
+- **Crisper zoomed-out outlines:** Coastlines, borders, and region and drawing outlines get thinner as you zoom out, and coastlines are no longer drawn twice with Countries on (#82).
+
+### Editor & Interface
+- **What's new pop-up:** Signed-in users of the classic editor are told about recent changes once, with a button that opens What's new on the About tab.
+- **Sharper previews:** High-resolution screens get previews at up to 2× their logical size. Downloads are unchanged by this (#82).
+- **Smoother pan and zoom:** Recently seen views stay behind the map while you drag or zoom, and the wheel responds sooner (#81, #83).
+- **Longer undo:** Undo and redo go back 20 steps, including pan and zoom (#83).
+- **Layers and imports:** New layers get distinct colours, imports detect the text encoding and merge groups with the same title, and unreadable coordinate rows are flagged (#83).
+- **Downloads:** The default size is now 3×, and PNG, JPEG, TIFF, SVG and Word files record their printed size (#83).
+- **Safer saving:** Saving asks before replacing another of your saved maps with the same title (#87).
+
+### Performance
+- **Faster detailed terrain:** Relief tiles download up to 32 at a time, a compiled multi-threaded helper composites colour tiles ahead of drawing, and nearby tiles are prefetched after a full-detail preview (#73, #74, #76, #77).
+- **Cached base maps:** Rendered base layers are reused by previews, shared maps and exports for up to 7 days, and the cache is warmed after each deploy (#75).
+- **Faster layers and Lambert maps:** Added shapefile spatial indexes and pre-projected the stored Lambert seam cuts (#73, #74).
+
 ## Since v4.1.1 (December 26, 2026)
 
 ### Maps & Relief

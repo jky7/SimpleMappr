@@ -30,6 +30,8 @@ try {
       await page.waitForURL(url => url.origin === origin && url.pathname === '/');
       stage = 'signed-in-control';
       await expect(page.getByRole('button', {name: 'Sign Out', exact: true})).toBeVisible();
+      stage = 'dismiss-update-box';
+      await page.getByRole('button', {name: 'Got it', exact: true}).click();
       stage = 'open-my-maps';
       await page.locator('a[href="#map-mymaps"]').click();
       await expect(page.locator('#map-mymaps')).toBeVisible();

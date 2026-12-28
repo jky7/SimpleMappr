@@ -14,7 +14,7 @@ COPY public/files/ public/files/
 COPY canvas/ canvas/
 COPY Tests/node/ Tests/node/
 COPY Tests/fixtures/editor-map-response.json Tests/fixtures/coordinates.json Tests/fixtures/
-COPY views/main.html views/help.html views/
+COPY views/main.html views/help.html views/about.html views/
 RUN npm run check:types && npm run build && npm test && npm run check:build
 
 FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS helpers-1
