@@ -6,6 +6,7 @@ import shutil
 import stat
 import subprocess
 import tempfile
+import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -22,9 +23,10 @@ case "$1 $2" in
          echo '<h1 id="site-title">SimpleMappr</h1>'
          head -c 300000 /dev/zero | tr '\0' 'x' || exit 141 ;;
     esac ;;
-  "image ls") [ -n "$FAKE_LS_FAILS" ] && exit 1; printf '%s\n' $FAKE_TAGS; exit 0 ;;
+  "image ls") [ -n "$FAKE_LS_FAILS" ] && exit 1; case "$*" in *simplemappr-backup) printf '%s\n' $FAKE_BACKUP_TAGS ;; *) printf '%s\n' $FAKE_TAGS ;; esac; exit 0 ;;
   "image rm") [ "$3" = "$FAKE_IN_USE" ] && exit 1; exit 0 ;;
-  "image inspect") [ -n "$FAKE_NO_PREVIOUS" ] && exit 1; exit 0 ;;
+  "image inspect") [ -n "$FAKE_NO_PREVIOUS" ] && exit 1
+    case "$*" in *"$FAKE_PREVIOUS") echo "$FAKE_PREVIOUS_ID" ;; *) echo sha256:new ;; esac; exit 0 ;;
   "compose up") [ "$SIMPLEMAPPR_IMAGE" = "$FAKE_UNHEALTHY_IMAGE" ] && exit 1; exit 0 ;;
   "compose run") echo "retired 3 compiled template directories, left 0 unverified" ;;
 esac
@@ -72,7 +74,7 @@ class DeployTest(unittest.TestCase):
         self.state = self.tmp / 'state'
         self.env = {**self.git_env, 'PATH': '%s:%s' % (self.bin, os.environ['PATH']), 'FAKE_LOG': str(self.log), 'SIMPLEMAPPR_DEPLOY_STATE': str(self.state),
                     'HOME': str(self.tmp), 'FAKE_BAD_IMAGE': '', 'FAKE_UNHEALTHY_IMAGE': '', 'FAKE_NO_PREVIOUS': '',
-                    'FAKE_TAGS': '', 'FAKE_IN_USE': '', 'FAKE_LS_FAILS': ''}
+                    'FAKE_TAGS': '', 'FAKE_BACKUP_TAGS': '', 'FAKE_PREVIOUS': 'none', 'FAKE_PREVIOUS_ID': '', 'FAKE_IN_USE': '', 'FAKE_LS_FAILS': ''}
 
     def commit(self, repo, message):
         run('git', 'add', '-A', cwd=repo, env=self.git_env)
@@ -164,11 +166,65 @@ class DeployTest(unittest.TestCase):
         self.assertIn('builder prune --force --filter until=168h', self.calls())
         self.assertFalse([call for call in self.calls() if call.startswith('image rm') and '-f' in call.split()])
 
+    def test_success_removes_old_backup_images_but_not_recent_or_previous_ones(self):
+        self.push('two')
+        ids = [digit * 64 for digit in '123456']
+        tags = ['sha256-' + ids[0], 'keep-me', 'sha256-' + ids[1], 'sha256-' + ids[2], 'sha256-' + ids[3], 'sha256-' + ids[4], 'sha256-' + ids[5]]
+        recovery = self.tmp / 'simplemappr-recovery'
+        # Two backups share the image that goes; the last one's image went earlier, without this script.
+        for name, image in {'recent': ids[0], 'old': ids[3], 'old-again': ids[3], 'previous': ids[4], 'orphan': '9' * 64}.items():
+            (recovery / name).mkdir(parents=True)
+            (recovery / name / 'manifest.json').write_text('{\n  "appImageId": "sha256:%s"\n}\n' % image)
+            (recovery / name / 'database.sql').write_text('data')
+            self.age(recovery / name / 'manifest.json', 15)
+        (recovery / 'notes.log').write_text('mine')
+        result = self.deploy(FAKE_BACKUP_TAGS=' '.join(tags), FAKE_PREVIOUS='simplemappr-detailed:%s' % self.first, FAKE_PREVIOUS_ID='sha256:' + ids[4])
+        self.assertEqual(self.removed(), ['simplemappr-backup:sha256-' + ids[3], 'simplemappr-backup:sha256-' + ids[5]])
+        self.assertEqual(sorted(path.name for path in recovery.iterdir()), ['notes.log', 'orphan', 'previous', 'recent'])
+        self.assertIn('2 old backup images with 2 backups', result.stdout)
+
+    def age(self, path, days):
+        then = time.time() - days * 86400
+        os.utime(path, (then, then))
+
+    def test_a_backup_younger_than_two_weeks_stays_with_its_image(self):
+        self.push('two')
+        ids = [digit * 64 for digit in '12345']
+        recovery = self.tmp / 'simplemappr-recovery'
+        # One image has an old and a young backup, so it and both backups stay.
+        for name, image, days in [('young', ids[3], 13), ('shared', ids[3], 30), ('old', ids[4], 15)]:
+            (recovery / name).mkdir(parents=True)
+            (recovery / name / 'manifest.json').write_text('{"appImageId": "sha256:%s"}' % image)
+            self.age(recovery / name / 'manifest.json', days)
+        self.deploy(FAKE_BACKUP_TAGS=' '.join('sha256-' + value for value in ids))
+        self.assertEqual(self.removed(), ['simplemappr-backup:sha256-' + ids[4]])
+        self.assertEqual(sorted(path.name for path in recovery.iterdir()), ['shared', 'young'])
+
+    def test_a_backup_stays_when_its_image_cannot_be_removed(self):
+        self.push('two')
+        ids = [digit * 64 for digit in '1234']
+        bundle = self.tmp / 'simplemappr-recovery/old'
+        bundle.mkdir(parents=True)
+        (bundle / 'manifest.json').write_text('{"appImageId": "sha256:%s"}' % ids[3])
+        self.age(bundle / 'manifest.json', 15)
+        self.deploy(FAKE_BACKUP_TAGS=' '.join('sha256-' + value for value in ids), FAKE_IN_USE='simplemappr-backup:sha256-' + ids[3])
+        self.assertTrue((bundle / 'manifest.json').exists())
+
+    def test_saved_env_files_go_with_their_image(self):
+        self.push('two')
+        self.state.mkdir()
+        for tag in ['aaaaaa1', 'aaaaaa4']:
+            (self.state / ('env.pre-' + tag)).write_text("SIMPLEMAPPR_IMAGE='simplemappr-detailed:%s'\n" % tag)
+        self.deploy(FAKE_TAGS='aaaaaa1 aaaaaa2 aaaaaa3 aaaaaa4')
+        self.assertTrue((self.state / 'env.pre-aaaaaa1').exists())
+        self.assertFalse((self.state / 'env.pre-aaaaaa4').exists())
+
     def test_nothing_is_cleaned_up_after_a_rollback_or_dry_run(self):
         new = self.push('two')
         tags = 'aaaaaa1 aaaaaa2 aaaaaa3 aaaaaa4'
-        self.deploy('--dry-run', FAKE_TAGS=tags)
-        self.deploy(check=False, FAKE_TAGS=tags, FAKE_BAD_IMAGE='simplemappr-detailed:%s' % new)
+        backups = ' '.join('sha256-' + digit * 64 for digit in '12345')
+        self.deploy('--dry-run', FAKE_TAGS=tags, FAKE_BACKUP_TAGS=backups)
+        self.deploy(check=False, FAKE_TAGS=tags, FAKE_BACKUP_TAGS=backups, FAKE_BAD_IMAGE='simplemappr-detailed:%s' % new)
         self.assertEqual(self.removed(), [])
         self.assertFalse([call for call in self.calls() if call.startswith('builder prune')])
 

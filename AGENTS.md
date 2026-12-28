@@ -133,6 +133,6 @@ curl --fail http://127.0.0.1:8080/_runtime
 - `Private release checks` runs in full on every push to master and on pull requests that could affect the deployed app. Pull requests that only touch `docs/`, root `*.md` files, `scripts/deploy` or `Tests/operations/` get just the quick job. Add a path to that list in `release.yml` only if neither the app nor a test in the full run uses it.
 - Optional-dataset gates need the `optional_assets` workflow input.
 - Every `SIMPLEMAPPR_*` variable in `compose.yaml` must be in `ENV_KEYS` in `scripts/release_bundle.py` (a test checks this), or backups, restores and owner password changes reject the `.env`.
-- `scripts/backup` retains the running image under a `simplemappr-backup:` tag. `scripts/restore` only creates new projects and verifies the bundle before touching Docker.
+- `scripts/backup` retains the running image under a `simplemappr-backup:` tag; `scripts/deploy` later prunes all but the three newest and those of the current and previous version and of backups under 14 days old, together with the backups in `~/simplemappr-recovery` that need them. `scripts/restore` only creates new projects and verifies the bundle before touching Docker.
 - `Tests/browser` pins the Playwright image digest and its exact npm version. Owner credentials stay in a separate 0600 file and login is never traced. Keep private fixtures out of build output and receipts.
 - Never run `check-browser` owner checks or `check-backup-restore` against the operator's main deployment.
