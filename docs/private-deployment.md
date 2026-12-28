@@ -145,6 +145,14 @@ Known limit: geographic (non-Lambert) close-up views that cross the ±180° line
 - The owner is an administrator who can edit citations. No role can open another user's private maps.
 - `docker compose down` keeps all data. `docker compose down --volumes` deletes it.
 
+### Find errors
+
+Errors from the app and Apache are in the container log, without the visitor's IP address:
+
+```sh
+docker compose logs --no-log-prefix app | grep -E '\[(php|[a-z_]+:(error|crit|alert|emerg))'
+```
+
 ### Count API and map service requests
 
 The app logs one line for each answered API, WMS or WFS request, such as `2026-12-28T16:29:33+0000 usage WMS`. It holds no IP address or map data. To count them:

@@ -102,7 +102,7 @@ curl --fail http://127.0.0.1:8080/_runtime
 - Never select ownership by name or email, never link accounts by email, and never assign the owner's UID. Store no provider email or tokens. New accounts are ordinary users.
 - The owner login is at `OwnerLogin::path()` (`SIMPLEMAPPR_OWNER_LOGIN_PATH`, default `/owner`). It is unlinked, `noindex`, and a 404 without an owner. Never list it in `robots.txt`. `check-config` rejects bad values, and backups keep the value.
 - Local and provider sessions use separate credential fingerprints. Database and session state use separate volumes.
-- Keep SameSite=Lax because providers return query callbacks. Callbacks keep the `SIMPLEMAPPR_URL` prefix. Secure cookies come from the configured HTTPS origin, never from forwarded headers. Apache logs omit query strings and referrers, and show every application page as `/index.php`, which also keeps share tokens out. The application must not log request addresses or IPs either; `Router::_countUse` has Apache log only the time and `usage API|WMS|WFS`. `error_log()` would add the IP.
+- Keep SameSite=Lax because providers return query callbacks. Callbacks keep the `SIMPLEMAPPR_URL` prefix. Secure cookies come from the configured HTTPS origin, never from forwarded headers. Apache logs omit query strings and referrers, and show every application page as `/index.php`, which also keeps share tokens out. The application must not log request addresses or IPs either; `Router::_countUse` has Apache log only the time and `usage API|WMS|WFS`. Keep `ErrorLog` at server level in `docker/apache.conf`: set only in the virtual host, errors go to a file inside the container. Its `ErrorLogFormat` leaves out the visitor's IP and referrer.
 
 ## Imports and services
 
