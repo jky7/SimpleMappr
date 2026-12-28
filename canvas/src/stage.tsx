@@ -7,7 +7,7 @@ import { frameOf, mapping, panned, settled, type XY } from './geo';
 import { addPoint, finishDrawing, shadeAt, type RegionLevel } from './actions';
 import { readRows } from './coords';
 import { mmToPx, pxToMm } from './document';
-import { Btn, NumberField, Pop, Spinner, cx } from './ui';
+import { Btn, Pop, Spinner, cx } from './ui';
 import { num, t } from './i18n';
 
 export const sizes = () => [
@@ -15,11 +15,36 @@ export const sizes = () => [
   { name: t('Two columns'), w: 900, h: mmToPx(102) }, { name: t('Full page'), w: 900, h: mmToPx(230) }, { name: t('Slide'), w: mmToPx(254), h: mmToPx(143) },
 ];
 const mm = (px: number) => Math.round(pxToMm(px));
+const MIN = 20, MAX = 600, within = (n: number) => Math.min(MAX, Math.max(MIN, n));
+/** A side in whole millimetres. One that still reads the same keeps its exact pixels. */
+const side = (now: number, to: number) => mm(now) === to ? now : mmToPx(to);
+
+/** Width and height are applied together: on Enter, or once both fields are left, so the map is not redrawn between them. */
+function SizeFields({ picking }: { picking: React.RefObject<boolean> }) {
+  const w = useDoc(d => d.width), h = useDoc(d => d.height), [typed, setTyped] = useState<{ w?: string; h?: string }>({}), draft = useRef(typed);
+  const put = (d: typeof typed) => { draft.current = d; setTyped(d); };
+  const apply = () => {
+    const d = draft.current, now = act().doc; draft.current = {}; if (d.w === undefined && d.h === undefined) return;
+    const read = (s: string | undefined, px: number) => { const v = s?.trim() ? Number(s.replace(',', '.')) : NaN; return Number.isFinite(v) ? side(px, within(v)) : px; };
+    const to = { w: read(d.w, now.width), h: read(d.h, now.height) }; if (to.w !== now.width || to.h !== now.height) setSize(to.w, to.h);
+  };
+  useEffect(() => apply, []);
+  const field = (k: 'w' | 'h', label: string, px: number) => <label className="numf"><span>{label}</span><span className="numb"><input className="input" inputMode="decimal" value={typed[k] ?? String(mm(px))} onChange={e => put({ ...draft.current, [k]: e.target.value })} onKeyDown={e => {
+    if (e.key === 'Enter') { apply(); setTyped({}); }
+    const by = { ArrowUp: 1, ArrowDown: -1 }[e.key]; if (by) { e.preventDefault(); const v = Number((draft.current[k] ?? '').replace(',', '.')) || mm(px); put({ ...draft.current, [k]: String(within(v + by)) }); }
+  }} /><i>mm</i></span></label>;
+  return <div className="pair" onFocus={() => { picking.current = false; }} onBlur={e => {
+    const to = e.relatedTarget as HTMLElement | null; if (e.currentTarget.contains(to)) return;
+    // Clicking one of the listed sizes replaces what was typed.
+    if (picking.current) draft.current = {}; else apply();
+    setTyped({});
+  }}>{field('w', t('Width'), w)}{field('h', t('Height'), h)}</div>;
+}
 export function SizePicker() {
-  const w = useDoc(d => d.width), h = useDoc(d => d.height), full = useStore(isFull), room = windowSize(useStore(s => s.room)), icon = 30 / Math.max(room.width, room.height, 1);
-  return <><div className="sizes" role="radiogroup" aria-label={t('Map size')}><button type="button" role="radio" className="full" aria-checked={full} onClick={fillWindow}><i style={{ width: room.width * icon, height: room.height * icon }} /><span><b>{t('Full screen')}</b><small>{t('Fills this window, {w} × {h} px', { w: room.width, h: room.height })}</small></span></button>
+  const w = useDoc(d => d.width), h = useDoc(d => d.height), full = useStore(isFull), room = windowSize(useStore(s => s.room)), icon = 30 / Math.max(room.width, room.height, 1), picking = useRef(false);
+  return <><div className="sizes" role="radiogroup" aria-label={t('Map size')} onPointerDown={() => { picking.current = true; }}><button type="button" role="radio" className="full" aria-checked={full} onClick={fillWindow}><i style={{ width: room.width * icon, height: room.height * icon }} /><span><b>{t('Full screen')}</b><small>{t('Fills this window, {w} × {h} px', { w: room.width, h: room.height })}</small></span></button>
     {sizes().map(s => <button key={s.name} type="button" role="radio" aria-checked={!full && s.w === w && s.h === h} onClick={() => setSize(s.w, s.h)}><i style={{ width: s.w / 34, height: s.h / 34 }} /><span><b>{s.name}</b><small>{mm(s.w)} × {mm(s.h)} mm</small></span></button>)}</div>
-    <div className="pair"><NumberField label={t('Width')} unit="mm" value={mm(w)} min={20} max={600} onChange={v => setSize(mmToPx(v), h)} /><NumberField label={t('Height')} unit="mm" value={mm(h)} min={20} max={600} onChange={v => setSize(w, mmToPx(v))} /></div></>;
+    <SizeFields picking={picking} /></>;
 }
 
 const Shot = ({ p, at, className }: { p: Picture; at: { left: number; top: number; k: number }; className: string }) => <img className={className} src={p.src} alt="" width={p.w} height={p.h} draggable={false} style={{ left: 0, top: 0, transform: at.left || at.top || at.k !== 1 ? `translate(${at.left}px,${at.top}px) scale(${at.k})` : undefined }} />;
@@ -40,6 +65,19 @@ export function Stage({ inset, edge, shape, level, corners, setCorners, narrow }
   useEffect(() => { const wait = window.setTimeout(followWindow, 150); return () => clearTimeout(wait); }, [box, full]);
   useEffect(() => setFresh([]), [v.picture]);
   useEffect(() => { if (tool !== 'crop') setDraft(null); }, [tool]);
+
+  // Dragging the corner only draws an outline. The map takes the new size when the pointer is let go.
+  const [sizing, setSizing] = useState<{ w: number; h: number } | null>(null), pull = useRef<{ x: number; y: number; w: number; h: number } | null>(null);
+  const stretch = (e: React.PointerEvent) => {
+    const g = pull.current; e.stopPropagation(); if (!g) return;
+    setSizing({ w: side(g.w, within(mm(g.w + (e.clientX - g.x) / s))), h: side(g.h, within(mm(g.h + (e.clientY - g.y) / s))) });
+  };
+  const release = (e: React.PointerEvent) => { e.stopPropagation(); if (pull.current && sizing && e.type === 'pointerup') setSize(sizing.w, sizing.h); pull.current = null; setSizing(null); };
+  const stretchKey = (e: React.KeyboardEvent) => {
+    if (e.key === 'Escape' && pull.current) { e.stopPropagation(); pull.current = null; setSizing(null); return; }
+    const step = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key]; if (!step || pull.current) return;
+    e.preventDefault(); const by = e.shiftKey ? 10 : 1, d = act().doc; nudge(() => setSize(side(d.width, within(mm(d.width) + step[0] * by)), side(d.height, within(mm(d.height) + step[1] * by)), 'size'));
+  };
 
   const strip = 44, W = doc.width, H = doc.height, aw = Math.max(120, box.w - inset.l - inset.r), ah = Math.max(100, box.h - inset.t - inset.b - strip);
   const s = full ? 1 : Math.min(1, aw / W, ah / H), left = full ? Math.max(0, Math.round((box.w - W) / 2)) : Math.round(inset.l + (aw - W * s) / 2), top = full ? Math.max(0, Math.round((box.h - H) / 2)) : Math.round(inset.t + (ah - H * s) / 2);
@@ -137,16 +175,20 @@ export function Stage({ inset, edge, shape, level, corners, setCorners, narrow }
       {ring && <circle className="ring" cx={ring.p[0]} cy={ring.p[1]} r={ring.r} />}{mark && <circle className="ring on" cx={mark.p[0]} cy={mark.p[1]} r={mark.r} />}
       {line.length > 0 && <g className="draft"><path d={`M${line.map(p => p.join(' ')).join('L')}${shape === 'POLYGON' && line.length > 2 ? 'Z' : ''}`} data-area={shape === 'POLYGON'} />{line.map((p, i) => <circle key={i} cx={p[0]} cy={p[1]} r={i === 0 ? 5.5 : 4} />)}</g>}
       {working && <circle className="ring wait" cx={out(...working)[0]} cy={out(...working)[1]} r={12} />}
+      {sizing && <rect className="sizing" x={left} y={top} width={sizing.w * s} height={sizing.h * s} />}
     </svg>
+    {!full && tool === 'move' && <button type="button" className="resize" aria-label={t('Resize the map')} title={t('Resize the map')} style={{ left: left + (sizing?.w ?? W) * s, top: top + (sizing?.h ?? H) * s }} onKeyDown={stretchKey}
+      onPointerDown={e => { e.stopPropagation(); if (e.button || pull.current) return; e.currentTarget.setPointerCapture(e.pointerId); setTip(null); pull.current = { x: e.clientX, y: e.clientY, w: W, h: H }; }} onPointerMove={stretch} onPointerUp={release} onPointerCancel={release}><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M9 1 1 9M9 5.5 5.5 9" /></svg></button>}
+    {sizing && <div className="crop-tag size-tag" style={{ left: left + sizing.w * s, top: top + sizing.h * s }}>{mm(sizing.w)} × {mm(sizing.h)} mm</div>}
     {crop && <div className="crop-tag" style={{ left: left + crop[0] * s, top: Math.max(36, top + crop[1] * s) }}>{t('Crop')} {mm(crop[2] - crop[0])} × {mm(crop[3] - crop[1])} mm{!draft && <button type="button" aria-label={t('Remove the crop')} onClick={() => act().edit(() => ({ crop: '' }))}><X size={13} /></button>}</div>}
     {tip && !drag.current && <div className="maptip" style={{ left: out(tip.x, 0)[0], top: out(0, tip.y)[1] }}><b>{tip.hit.title || t('Untitled layer')}</b><span>{num(+tip.hit.lat.toFixed(5))}, {num(+tip.hit.lon.toFixed(5))}</span></div>}
-    <div className={cx('strip', full && 'on-map')} style={{ left: sx, top: sy, width: sw, paddingLeft: Math.max(0, edge - sx) }}>
-      <Pop label={t('Map size')} side="top" w={340} trigger={<button type="button" className="strip-b"><Ruler size={15} /><span>{full ? t('Full screen') : `${mm(W)} × ${mm(H)} mm`}</span>{s < .995 && <small>{t('shown at {n}%', { n: Math.round(s * 100) })}</small>}</button>}><h3>{t('Map size')}</h3><SizePicker /><p className="quiet">{t('Text, lines and markers keep their printed size, so a smaller map has relatively larger symbols.')}</p></Pop>
-      <span ref={read} className="readout" />{v.busy && <span className="busy"><Spinner />{t('Drawing')}</span>}<span className="gap" />
+    <div className={cx('strip', full && 'on-map')} style={{ left: sx, top: sy, width: sw, paddingLeft: Math.max(0, edge - sx), paddingRight: full ? 0 : 16 }}>
+      {v.legend && !inlineLegend && <Pop label={t('Legend')} side="top" align="start" w={0} className="fit" trigger={<button type="button" className="strip-b"><List size={15} /><span>{t('Legend')}</span></button>}><img src={v.legend} alt={t('Legend')} /></Pop>}
       {v.scalebar && <img className="scalebar" src={v.scalebar} alt={t('Scale bar')} style={{ zoom: s }} />}
-      {v.legend && !inlineLegend && <Pop label={t('Legend')} side="top" align="end" w={0} className="fit" trigger={<button type="button" className="strip-b"><List size={15} /><span>{t('Legend')}</span></button>}><img src={v.legend} alt={t('Legend')} /></Pop>}
+      <span className="gap" />{v.busy && <span className="busy"><Spinner />{t('Drawing')}</span>}<span ref={read} className="readout" />
+      <Pop label={t('Map size')} side="top" align="end" w={340} trigger={<button type="button" className="strip-b"><Ruler size={15} /><span>{full ? t('Full screen') : `${mm(W)} × ${mm(H)} mm`}</span>{s < .995 && <small>{t('shown at {n}%', { n: Math.round(s * 100) })}</small>}</button>}><h3>{t('Map size')}</h3><SizePicker /><p className="quiet">{t('Text, lines and markers keep their printed size, so a smaller map has relatively larger symbols.')}</p></Pop>
     </div>
-    {v.legend && !narrow && <img className={cx('legend', !inlineLegend && 'vh')} src={v.legend} alt={t('Legend')} onLoad={e => setLegendH(e.currentTarget.naturalHeight)} style={{ right: box.w - left - W * s, top: top + H * s + strip + 4, transform: s < 1 ? `scale(${s})` : undefined }} />}
+    {v.legend && !narrow && <img className={cx('legend', !inlineLegend && 'vh')} src={v.legend} alt={t('Legend')} onLoad={e => setLegendH(e.currentTarget.naturalHeight)} style={{ left, translate: `${Math.max(0, edge - left)}px`, top: top + H * s + strip + 4, transform: s < 1 ? `scale(${s})` : undefined }} />}
     {v.error && !v.busy && <div className="fault" role="alert" style={{ left: left + W * s / 2, top: full ? inset.t : top + 16 }}><AlertTriangle size={16} /><span>{v.error === 'error' ? t('The map could not be drawn.') : v.error}</span><Btn size="s" v="soft" onClick={retry}>{t('Try again')}</Btn></div>}
   </div>;
 }

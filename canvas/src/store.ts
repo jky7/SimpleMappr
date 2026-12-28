@@ -113,8 +113,8 @@ function resized(d: Doc, width: number, height: number): Doc {
   const from = startOf(d), to: Doc = { ...d, ...from.view, width, height, crop: '', start: from };
   return settled(to) ? { ...to, bbox: startedFrom(to, from, to.bboxOrigin) ?? to.bbox } : to;
 }
-export function setSize(width: number, height: number) {
-  const d = act().doc; if (width !== d.width || height !== d.height || d.full) act().edit(() => ({ ...resized(d, width, height), full: undefined }));
+export function setSize(width: number, height: number, key = '') {
+  const d = act().doc; if (width !== d.width || height !== d.height || d.full) act().edit(() => ({ ...resized(d, width, height), full: undefined }), key);
 }
 export function fillWindow() {
   const s = act(), to = windowSize(s.room); if (!s.room.w) return;

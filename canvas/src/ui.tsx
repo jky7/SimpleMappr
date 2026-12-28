@@ -40,11 +40,6 @@ export const Toggle = ({ label, hint, on, onChange, disabled }: { label: string;
 export const Seg = ({ value, onChange, options, label }: { value: string; onChange: (v: string) => void; options: { v: string; t: ReactNode; off?: boolean }[]; label: string }) => (
   <RTG.Root type="single" className="seg" value={value} onValueChange={v => v && onChange(v)} aria-label={label}>{options.map(o => <RTG.Item key={o.v} value={o.v} disabled={o.off}>{o.t}</RTG.Item>)}</RTG.Root>);
 /** Keeps what is typed until the field is left or Enter is pressed, then hands over a valid number. */
-export function NumberField({ label, value, min, max, onChange, unit, step = 1 }: { label: string; value: number; min: number; max: number; onChange: (v: number) => void; unit?: string; step?: number }) {
-  const [s, setS] = useState(String(value)); useEffect(() => setS(String(value)), [value]);
-  const commit = () => { if (s === String(value)) return; const v = Number(s.replace(',', '.')); if (s.trim() && Number.isFinite(v)) { const c = Math.min(max, Math.max(min, v)); onChange(c); setS(String(c)); } else setS(String(value)); };
-  return <label className="numf"><span>{label}</span><span className="numb"><input className="input" inputMode="decimal" value={s} onChange={e => setS(e.target.value)} onBlur={commit} onKeyDown={e => { if (e.key === 'Enter') commit(); if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); onChange(Math.min(max, Math.max(min, value + (e.key === 'ArrowUp' ? step : -step)))); } }} />{unit && <i>{unit}</i>}</span></label>;
-}
 const roving = (e: React.KeyboardEvent<HTMLElement>) => {
   const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key]; if (!step) return;
   const all = [...e.currentTarget.querySelectorAll<HTMLElement>('[role=radio]:not(:disabled)')], to = all[(all.indexOf(document.activeElement as HTMLElement) + step + all.length) % all.length];
