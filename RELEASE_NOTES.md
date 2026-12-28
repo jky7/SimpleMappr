@@ -14,11 +14,21 @@
 - **Layers and imports:** New layers get distinct colours, imports detect the text encoding and merge groups with the same title, and unreadable coordinate rows are flagged (#83).
 - **Downloads:** The default size is now 3×, and PNG, JPEG, TIFF, SVG and Word files record their printed size (#83).
 - **Safer saving:** Saving asks before replacing another of your saved maps with the same title (#87).
+- **Map size and layout:** The classic editor's expanded view now fits the space beside its panels, the toolbar no longer clips Download on wide maps or overlaps on narrow ones, and the settings panel stays reachable with oversized saved maps (#86).
 
 ### Performance
 - **Faster detailed terrain:** Relief tiles download up to 32 at a time, a compiled multi-threaded helper composites colour tiles ahead of drawing, and nearby tiles are prefetched after a full-detail preview (#73, #74, #76, #77).
+- **Lighter relief previews:** On-screen previews with shaded relief are sent as high-quality JPEG, about 5–6 times smaller than PNG. Other previews and all downloads stay lossless (#84).
+- **Fewer round trips:** Previews arrive in a single response, and close-up terrain shows an overview first while the detail loads (#77).
 - **Cached base maps:** Rendered base layers are reused by previews, shared maps and exports for up to 7 days, and the cache is warmed after each deploy (#75).
 - **Faster layers and Lambert maps:** Added shapefile spatial indexes and pre-projected the stored Lambert seam cuts (#73, #74).
+
+### Privacy & Operations
+- **No request logging:** The application no longer logs the IP address and full address of API, WMS and WFS requests. It records only the time and service of each answered request, and the API Log on the Administration tab is gone (#88).
+- **Visible errors:** Application and Apache errors now appear in `docker compose logs app`, without visitors' IP addresses or referrers (#89).
+- **Backups with memory settings:** Backup, restore and owner password changes accept a `.env` that sets the app and database memory limits (#85).
+- **Optional C helpers:** Build with `SIMPLEMAPPR_NATIVE_HELPERS=0` to leave the compiled helpers out of the image (#85).
+- **Deploy cleanup:** `scripts/deploy` removes old deploy images and week-old build cache after a successful deploy (#90).
 
 ## Since v4.1.1 (December 26, 2026)
 
