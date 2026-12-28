@@ -22,7 +22,8 @@ SOCIAL_ENV_KEYS = tuple('SIMPLEMAPPR_' + provider + suffix
                         for provider in SOCIAL_PROVIDERS for suffix in ('_CLIENT_ID', '_CLIENT_SECRET'))
 ENV_KEYS = {'SIMPLEMAPPR_OWNER_USERNAME', 'SIMPLEMAPPR_OWNER_PASSWORD_HASH', 'SIMPLEMAPPR_DB_PASSWORD',
             'SIMPLEMAPPR_DB_ROOT_PASSWORD', 'SIMPLEMAPPR_PORT', 'SIMPLEMAPPR_ASSET_PROFILE',
-            'SIMPLEMAPPR_IMAGE', 'SIMPLEMAPPR_DETAILED_RELIEF', 'SIMPLEMAPPR_RENDER_CACHE', 'SIMPLEMAPPR_OWNER_LOGIN_PATH', 'SIMPLEMAPPR_ENV', 'SIMPLEMAPPR_URL', 'SIMPLEMAPPR_ASSET_CACHE', *SOCIAL_ENV_KEYS}
+            'SIMPLEMAPPR_IMAGE', 'SIMPLEMAPPR_DETAILED_RELIEF', 'SIMPLEMAPPR_RENDER_CACHE', 'SIMPLEMAPPR_NATIVE_HELPERS', 'SIMPLEMAPPR_OWNER_LOGIN_PATH', 'SIMPLEMAPPR_ENV', 'SIMPLEMAPPR_URL', 'SIMPLEMAPPR_ASSET_CACHE',
+            'SIMPLEMAPPR_APP_MEMORY', 'SIMPLEMAPPR_DB_MEMORY', 'SIMPLEMAPPR_DB_BUFFER_POOL', *SOCIAL_ENV_KEYS}
 REQUIRED_ENV = {'SIMPLEMAPPR_OWNER_USERNAME', 'SIMPLEMAPPR_OWNER_PASSWORD_HASH',
                 'SIMPLEMAPPR_DB_PASSWORD', 'SIMPLEMAPPR_DB_ROOT_PASSWORD'}
 DUMP = ('export MYSQL_PWD="$MARIADB_ROOT_PASSWORD"; exec mariadb-dump --user=root '
@@ -130,6 +131,14 @@ def parse_env(data):
         fail('Detailed relief must be 0 or 1.')
     if values.get('SIMPLEMAPPR_RENDER_CACHE', '1') not in ('0', '1'):
         fail('Render cache must be 0 or 1.')
+    if values.get('SIMPLEMAPPR_NATIVE_HELPERS', '1') not in ('0', '1'):
+        fail('Native helpers must be 0 or 1.')
+    # Compose falls back to its default when these are empty.
+    for key in ('SIMPLEMAPPR_APP_MEMORY', 'SIMPLEMAPPR_DB_MEMORY'):
+        if values.get(key) and not re.fullmatch(r'[0-9]+(?:\.[0-9]+)?(?:[bkmg]|[kmg]b)?', values[key], re.IGNORECASE):
+            fail('Memory limits must be a size such as 2500m or 2g.')
+    if values.get('SIMPLEMAPPR_DB_BUFFER_POOL') and not re.fullmatch(r'[0-9]+[kmg]?', values['SIMPLEMAPPR_DB_BUFFER_POOL'], re.IGNORECASE):
+        fail('Database buffer pool must be a size such as 268435456 or 256M.')
     if values.get('SIMPLEMAPPR_OWNER_LOGIN_PATH') and not re.fullmatch(r'/[a-z0-9][a-z0-9-]{2,62}', values['SIMPLEMAPPR_OWNER_LOGIN_PATH']):
         fail('Owner login path must be one lowercase segment such as /owner-4f9c2a1b.')
     if values.get('SIMPLEMAPPR_ENV', 'development') not in ('development', 'production', 'testing'):
