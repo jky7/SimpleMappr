@@ -3,7 +3,7 @@ import { act, useStore } from './store';
 import { config } from './config';
 import { blankDoc, fileName, toMap } from './document';
 import { fingerprint, handOff, keep, readMap } from './persist';
-import { listMaps, openMap, saveMap, shareMap } from './api';
+import { ApiError, openMap, saveMap, shareMap } from './api';
 import { t } from './i18n';
 
 export const link = (path: string) => `${config.base}${path}${config.locale === 'en_US' ? '' : `${path.includes('?') ? '&' : '?'}locale=${config.locale}`}`;
@@ -19,18 +19,21 @@ export async function open(mid: number) {
   act().load(doc, { mid, title: doc.title.trim(), share: r.share_url }); useStore.setState({ savedText: fingerprint(doc) });
   toast(t('Opened “{title}”', { title: r.title }), { action: { label: t('Undo'), onClick: () => act().undo() } });
 }
-const same = (a: string, b: string) => a.trim().localeCompare(b.trim(), undefined, { sensitivity: 'base' }) === 0;
-/** Saves, or opens the one question that stands in the way. Titles are unique, so a reused one would replace a map. */
+/** Saves, or opens the one question that stands in the way. Titles are unique, so the server refuses one that another map has unless told to replace it. */
 export async function save(replace = false): Promise<boolean> {
   const s = act(), title = s.doc.title.trim();
   if (!config.user) { s.set({ dialog: 'signin' }); return false; }
   if (!title) { s.set({ dialog: 'title' }); return false; }
   try {
-    if (!replace && !(s.saved && same(s.saved.title, title)) && (await listMaps()).some(m => same(m.title, title))) { act().set({ dialog: 'replace' }); return false; }
-    const doc = act().doc, r = await saveMap(toMap(doc));
-    useStore.setState({ saved: { mid: r.mid, title, share: r.share_url }, savedText: fingerprint(doc) }); toast.success(t('Map saved'));
+    const doc = act().doc, r = await saveMap(toMap(doc), s.saved?.mid, replace);
+    toast.success(t('Map saved'));
+    if (act().doc.line !== doc.line) return false; // Another map was started or opened meanwhile.
+    useStore.setState({ saved: { mid: r.mid, title, share: r.share_url }, savedText: fingerprint(doc) });
     return true;
-  } catch (e) { toast.error(t('The map was not saved'), { description: (e as Error).message }); return false; }
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 409) { act().set({ dialog: 'replace' }); return false; }
+    toast.error(t('The map was not saved'), { description: (e as Error).message }); return false;
+  }
 }
 export async function share(): Promise<void> {
   const s = act(); if (!config.user) { s.set({ dialog: 'signin' }); return; }

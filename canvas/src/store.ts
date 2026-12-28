@@ -30,6 +30,11 @@ export type State = {
   add: (kind: Kind, p?: Partial<PointLayer & AreaLayer>) => string | null; remove: (kind: Kind, id: string) => void;
   set: (p: Partial<State>) => void;
 };
+let lines = 0;
+/** Marks a document as a new one. Its edits keep the mark. */
+export const newLine = (d: Doc): Doc => ({ ...d, line: ++lines });
+/** Undo and redo can cross into another document, which must not update the saved map. */
+const stillOpen = (s: State, to: Doc) => s.doc.line === to.line ? s.saved : null;
 const fresh = { future: [] as Doc[], stamp: { key: '', at: 0 }, sel: null, hover: null, focus: null, tool: 'move' as Tool };
 
 export const useStore = create<State>((set, get) => ({
@@ -51,9 +56,9 @@ export const useStore = create<State>((set, get) => ({
     const echo = { ...s.doc, bbox, bboxProjection: projection, bboxOrigin: origin, rotation: s.doc.rotation === sent.rotation ? rotation : s.doc.rotation }; return { doc: echo, echo };
   }),
   // A map that is opened keeps its own size rather than inheriting Beta's full-screen mode.
-  load: (doc, saved = null) => set(s => ({ ...fresh, past: [...s.past.slice(-18), s.doc], doc: { ...doc, full: undefined }, saved })),
-  undo: () => set(s => { const p = s.past.at(-1); return p ? { doc: p, past: s.past.slice(0, -1), future: [s.doc, ...s.future], stamp: { key: '', at: 0 } } : s; }),
-  redo: () => set(s => { const f = s.future[0]; return f ? { doc: f, future: s.future.slice(1), past: [...s.past, s.doc], stamp: { key: '', at: 0 } } : s; }),
+  load: (doc, saved = null) => set(s => ({ ...fresh, past: [...s.past.slice(-18), s.doc], doc: newLine({ ...doc, full: undefined }), saved })),
+  undo: () => set(s => { const p = s.past.at(-1); return p ? { doc: p, saved: stillOpen(s, p), past: s.past.slice(0, -1), future: [s.doc, ...s.future], stamp: { key: '', at: 0 } } : s; }),
+  redo: () => set(s => { const f = s.future[0]; return f ? { doc: f, saved: stillOpen(s, f), future: s.future.slice(1), past: [...s.past, s.doc], stamp: { key: '', at: 0 } } : s; }),
   patch: (kind, id, p, key) => get().edit(d => ({ [kind]: (d[kind] as (PointLayer | AreaLayer)[]).map(l => l.id === id ? { ...l, ...p } : l) }), key ?? `${id}:${Object.keys(p)}`),
   add: (kind, p = {}) => {
     if (get().doc[kind].length >= config.maxLayers) return null;

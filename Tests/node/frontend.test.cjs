@@ -144,6 +144,38 @@ test('empty save title can be corrected without reopening the dialog',t=>{
  e.p.setFormOptions=()=>{};e.$.ajax=()=>{requests++;};e.p.mapSave();buttons[0].click.call(e.$('#mapSave')[0]);
  e.$('#m-mapSaveTitle').val('Corrected');buttons[0].click.call(e.$('#mapSave')[0]);assert.equal(requests,1);
 });
+test('saving updates only the open map, and another map with the title is replaced only after a yes',t=>{
+ const e=finish(t,editor());let buttons;const requests=[],errors=[];
+ e.$.fn.dialog=function(options){if(typeof options==='object')buttons=options.buttons;return this;};
+ e.$.fn.slider=function(){return this;};
+ for(const name of ['setFormOptions','showSpinner','hideSpinner','loadMapList','activateEmbed','showMap','bindStorage','tabSelector','toggleUndo','toggleRedo','resetJbbox','mapRebuild','clearZone','restorePreviewWidth'])e.p[name]=()=>{};
+ e.p.showErrorMessage=message=>errors.push(message);
+ e.$.ajax=options=>{requests.push(options);return {abort(){}};};
+ const save=title=>{e.$('#m-mapSaveTitle').val(title);e.p.mapSave();buttons[0].click.call(e.$('#mapSave')[0]);return new URLSearchParams(requests.at(-1).data);};
+ const document=title=>({...e.p.readDocument(),save:{title}});
+ e.p.loadMap(e.$('<a data-id="1038">')[0]);requests.at(-1).success({status:'ok',mid:1038,map:document('Ontario sites'),share_url:null});
+ let body=save('Ontario sites');assert.equal(body.get('save[mid]'),'1038');assert.equal(body.get('save[title]'),'Ontario sites');assert.equal(body.has('save[replace]'),false);
+ assert.deepEqual(Object.keys(e.p.readDocument().save),['title'],'the map id stays out of the document');
+ requests.at(-1).success({status:'ok',mid:1038,share_url:null});
+ // Undo within the opened map keeps it. Undo past its start, even to a document with the same title, forgets it.
+ e.p.renderHistory=(value,commit)=>commit();
+ const start=e.p.vars.documentStart,store=e.w.SimpleMapprStorage;store.flush();
+ store.set('do-'+(start-5),document('Ontario sites'));store.set('do-'+start,document('Ontario sites'));store.set('do-'+(start+5),document('Ontario sites'));
+ e.p.mapUndo();assert.equal(e.p.vars.openedMap,1038);
+ e.p.mapUndo();assert.equal(e.p.vars.openedMap,null);
+ // Saved after that undo, then redone into the newer document.
+ e.p.vars.openedMap=5;e.p.mapRedo();assert.equal(e.p.vars.openedMap,null);
+ e.p.mapNew();body=save('ontario sites');assert.equal(body.has('save[mid]'),false);
+ const sent=requests.length;requests.at(-1).error({status:409,responseJSON:{error:'taken'}});
+ assert.equal(requests.length,sent,'nothing is sent before the answer');assert.deepEqual(errors,[]);
+ buttons[1].click.call(e.$('body')[0]);assert.equal(requests.length,sent,'Cancel sends nothing');
+ buttons[0].click.call(e.$('body')[0]);body=new URLSearchParams(requests.at(-1).data);
+ assert.equal(body.get('save[replace]'),'1');assert.equal(body.get('save[title]'),'ontario sites');
+ requests.at(-1).success({status:'ok',mid:1038,share_url:null});assert.equal(e.p.vars.openedMap,1038);
+ e.p.mapNew();assert.equal(e.p.vars.openedMap,null);
+ save('Slow');const slow=requests.at(-1);e.p.mapNew();slow.success({status:'ok',mid:7,share_url:null});
+ assert.equal(e.p.vars.openedMap,null,'a late answer belongs to the map that was saved, not the new one');
+});
 test('Tab and Enter remain available to inputs and form submit previews',t=>{
  const e=finish(t,editor());let rendered=0;e.p.missingFieldSetTitle=()=>false;e.p.destroyRedo=()=>{};e.p.showMap=()=>{rendered++;};e.p.tabSelector=()=>{};
  e.p.disableDefaultButtons();const event=e.$.Event('keypress',{which:9,keyCode:9});e.$('#m-mapSaveTitle').trigger(event);assert.equal(event.isDefaultPrevented(),false);

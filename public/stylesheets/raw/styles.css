@@ -40,7 +40,7 @@ li.map-extras{float:right !important;}
 #mapEmbed h2{font-size:0.9em;}
 #mapSave p, #mapExport p, #mapEmbed p{font-size:0.8em;margin:5px 0px;}
 #mapSave input, #mapExport input, #mapEmbed input{font-size:1em;}
-.ui-dialog-title-mapSave .ui-dialog-title:before{background-position:-240px -284px;}
+.ui-dialog-title-mapSave .ui-dialog-title:before,.ui-dialog-title-mapper-message-replace .ui-dialog-title:before{background-position:-240px -284px;}
 .ui-dialog-title-mapEmbed .ui-dialog-title:before{background-position:-220px -284px;}
 .ui-dialog-title-mapExport .ui-dialog-title:before{background-position:-160px -284px;}
 .ui-dialog-title-badFile .ui-dialog-title:before{background-position:-240px -264px;}

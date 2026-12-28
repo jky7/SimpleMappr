@@ -256,3 +256,30 @@ test('Beta full screen keeps document figure size in shared storage and restores
   Object.assign(globalThis,prev);win.close();
  }
 });
+test('Beta updates the opened map only from the document it was opened as',async()=>{
+ const win=new JSDOM('',{url:'http://localhost',runScripts:'outside-only'}).window;
+ win.eval(await readFile(path.join(root,'public/javascript/map-document.js'),'utf8'));
+ win.eval(await readFile(path.join(root,'public/javascript/editor-storage.js'),'utf8'));
+ const prev={window:globalThis.window,localStorage:globalThis.localStorage,sessionStorage:globalThis.sessionStorage,addEventListener:globalThis.addEventListener};
+ Object.assign(globalThis,{window:win,localStorage:win.localStorage,sessionStorage:win.sessionStorage,addEventListener:win.addEventListener.bind(win)});
+ try{
+  const mod=await load(['store','persist','config']),{act,useStore}=mod,sites=()=>({...doc.blankDoc(),title:'Sites'}),link={mid:7,title:'Sites',share:null};
+  mod.config.user=mod.config.user||{username:'owner'};mod.startStorage();
+  useStore.setState({doc:sites(),past:[],future:[],saved:null});
+  act().load(sites(),link);act().edit(()=>({title:'Renamed'}));act().edit(()=>({width:500}));act().undo();act().undo();
+  assert.equal(act().saved.mid,7,'undoing edits keeps the opened map');
+  act().undo();assert.equal(act().doc.title,'Sites');assert.equal(act().saved,null,'undo past opening forgets it, even with the same title');
+
+  act().load(sites(),link);mod.keep();
+  const reload=()=>{useStore.setState({doc:doc.blankDoc(),past:[],future:[],saved:null});mod.startStorage();return act().saved;};
+  assert.equal(reload()?.mid,7,'a reload keeps the opened map');
+  // Restored history can hold other documents. Saving one of them must not link its neighbours.
+  act().load({...doc.blankDoc(),title:'Other'});act().load(sites());act().edit(()=>({width:500}));mod.keep();reload();
+  act().undo();useStore.setState({saved:link});act().edit(()=>({width:510}));act().undo();assert.equal(act().saved?.mid,7);
+  act().undo();assert.equal(act().saved,null);
+  act().load(sites(),link);mod.keep();
+  // The classic editor starts another map with the same title in the shared browser copy.
+  win.SimpleMapprStorage.current({...win.SimpleMapprStorage.current(),width:640});
+  assert.equal(reload(),null,'a copy written by the classic editor is another document');
+ }finally{Object.assign(globalThis,prev);win.close();}
+});
