@@ -144,3 +144,13 @@ Known limit: geographic (non-Lambert) close-up views that cross the ±180° line
 - Sessions use HttpOnly, SameSite=Lax cookies and end after two idle hours.
 - The owner is an administrator who can edit citations. No role can open another user's private maps.
 - `docker compose down` keeps all data. `docker compose down --volumes` deletes it.
+
+### Count API and map service requests
+
+The app logs one line for each answered API, WMS or WFS request, such as `2026-12-28T16:29:33+0000 usage WMS`. It holds no IP address or map data. To count them:
+
+```sh
+docker compose logs --no-log-prefix app | grep -oE 'usage (API|WMS|WFS)$' | sort | uniq -c
+```
+
+Docker deletes these logs when the container is replaced, so the counts start again after each deploy.
