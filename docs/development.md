@@ -82,6 +82,34 @@ For interactive `output=png` previews over relief imagery (`relief`, `reliefalt`
 
 After a successful `scripts/deploy`, `scripts/warm-cache` runs sequentially in the background (`nice -n 15`) to pre-populate `SeamCutStore`, `BasemapCache` and `RenderCache` for default views across all projections and installed backgrounds.
 
+## C helpers
+
+Two small C programs in `tools/` speed up shaded-relief maps. PHP starts one, passes it image data on stdin and reads the result from stdout. They open no files and use no network. The Docker build compiles them in a separate stage, so the final image has no compiler.
+
+| Program | Source | What it does |
+| --- | --- | --- |
+| `simplemappr-encode-preview` | `tools/encode-preview.c` | Converts a finished on-screen preview with a relief background from PNG to JPEG. Relief is photo-like, so the JPEG is about 5–6 times smaller and quicker to make. Quality 92 with full colour detail (4:4:4) keeps thin coastlines, borders and text sharp. Maps without relief and all downloads stay lossless. |
+| `simplemappr-bake-tile` | `tools/bake-colour-tile.c` | Makes the 256×256 tiles for [detailed colour relief](#detailed-relief-internals). It blends NASA's grey hillshade with colours based on elevation, several tiles at once, and the results are cached. Its pixels match the PHP version exactly. |
+
+### Build without them
+
+Set `SIMPLEMAPPR_NATIVE_HELPERS=0` to leave both programs out and use only the PHP and MapServer code:
+
+```sh
+docker build --build-arg SIMPLEMAPPR_NATIVE_HELPERS=0 -t simplemappr-runtime:local .
+```
+
+Compose and `scripts/deploy` read the setting from `.env`, so add `SIMPLEMAPPR_NATIVE_HELPERS=0` there too or their next build puts the programs back. It is a build setting: changing it needs a rebuild (`docker compose up --build -d --wait`, or `scripts/deploy --force` for the commit already running), not just a restart. Only `0` and `1` are accepted.
+
+Without the programs:
+
+- Relief previews are lossless PNG, so they are larger and slower to load.
+- PHP blends the colour relief tiles one at a time. The pixels are the same, but the first view of an area takes longer and is more likely to reach the 15-second limit. Cached tiles are unaffected.
+
+### If a program is missing or fails
+
+A missing program has the same effect as the build switch. If the encoder is installed but fails, that preview is sent as PNG. If the tile baker is installed but fails, the relief request fails with an error and does not switch to PHP.
+
 ## Lambert seam cuts
 
 A Lambert map needs its line and polygon layers cut along the meridian opposite its centre. `SeamCutStore` keeps each cut as a shapefile in the `seam-cache` volume, keyed on the dataset file, the seam and the installed package versions, so a package update cuts again.

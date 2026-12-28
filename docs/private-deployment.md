@@ -24,6 +24,7 @@ Settings in `.env`:
 | `SIMPLEMAPPR_ENV` | `production` | Or `development`, `testing`. |
 | `SIMPLEMAPPR_URL` | relative URLs | Absolute base URL (no credentials) or a path. Sets links and the map watermark. Use the same hostname people type in the browser, since sign-in cookies belong to it. |
 | `SIMPLEMAPPR_ASSET_PROFILE` | `minimal-vector-v1` | See [Map data](#map-data). |
+| `SIMPLEMAPPR_NATIVE_HELPERS` | `1` | `0` builds the image without the [C helpers](development.md#c-helpers) and uses the slower PHP code. Needs a rebuild. |
 
 `scripts/check-config` validates the configuration before Apache starts and reports errors without printing secrets. `/_runtime` checks PHP and MapScript and reports the data profile. It does not check the database.
 

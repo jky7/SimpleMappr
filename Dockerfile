@@ -1,4 +1,6 @@
 ARG DEBIAN_SNAPSHOT=20261226T083119Z
+# 1 compiles the C helpers in tools/. 0 leaves them out, and PHP does the work instead (docs/development.md#c-helpers).
+ARG SIMPLEMAPPR_NATIVE_HELPERS=1
 
 FROM node:26.12.0-bookworm-slim@sha256:298992629d69bbd5b2b03ad57094d8e4fcb3a8eeb7c4e25d29de656519568913 AS frontend
 WORKDIR /build
@@ -15,7 +17,7 @@ COPY Tests/fixtures/editor-map-response.json Tests/fixtures/coordinates.json Tes
 COPY views/main.html views/help.html views/
 RUN npm run check:types && npm run build && npm test && npm run check:build
 
-FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS baker
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS helpers-1
 ARG DEBIAN_SNAPSHOT
 RUN printf 'deb [check-valid-until=no] http://snapshot.debian.org/archive/debian/%s/ trixie main\ndeb [check-valid-until=no] http://snapshot.debian.org/archive/debian-security/%s/ trixie-security main\n' "$DEBIAN_SNAPSHOT" "$DEBIAN_SNAPSHOT" > /etc/apt/sources.list \
     && rm /etc/apt/sources.list.d/debian.sources \
@@ -28,12 +30,19 @@ RUN printf 'deb [check-valid-until=no] http://snapshot.debian.org/archive/debian
     && rm -rf /var/lib/apt/lists/*
 COPY tools/bake-colour-tile.c /tmp/bake-colour-tile.c
 COPY tools/encode-preview.c /tmp/encode-preview.c
-RUN gcc -O2 -ffp-contract=off -Wall -Wextra -Werror -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE -pie \
-    /tmp/bake-colour-tile.c -o /usr/local/bin/simplemappr-bake-tile -ljpeg -lpng -lm -lpthread \
+RUN mkdir /helpers \
+    && gcc -O2 -ffp-contract=off -Wall -Wextra -Werror -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE -pie \
+    /tmp/bake-colour-tile.c -o /helpers/simplemappr-bake-tile -ljpeg -lpng -lm -lpthread \
     && gcc -O2 -Wall -Wextra -Werror -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE -pie \
-    /tmp/encode-preview.c -o /usr/local/bin/simplemappr-encode-preview -ljpeg -lpng \
-    && strip /usr/local/bin/simplemappr-bake-tile /usr/local/bin/simplemappr-encode-preview \
-    && chmod 0755 /usr/local/bin/simplemappr-bake-tile /usr/local/bin/simplemappr-encode-preview
+    /tmp/encode-preview.c -o /helpers/simplemappr-encode-preview -ljpeg -lpng \
+    && strip /helpers/* \
+    && chmod 0755 /helpers/*
+
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS helpers-0
+RUN mkdir /helpers
+
+# Any value other than 0 or 1 names a stage that doesn't exist, so the build stops.
+FROM helpers-${SIMPLEMAPPR_NATIVE_HELPERS} AS helpers
 
 FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 
@@ -63,8 +72,7 @@ COPY composer.json composer.lock /srv/simplemappr/
 RUN composer install --no-interaction --prefer-dist --no-progress
 COPY . /srv/simplemappr/
 COPY --from=frontend /build/public/build/ /srv/simplemappr/public/build/
-COPY --from=baker /usr/local/bin/simplemappr-bake-tile /usr/local/bin/simplemappr-bake-tile
-COPY --from=baker /usr/local/bin/simplemappr-encode-preview /usr/local/bin/simplemappr-encode-preview
+COPY --from=helpers /helpers/ /usr/local/bin/
 COPY docker/apache.conf /etc/apache2/sites-available/000-default.conf
 COPY docker/apache-tuning.conf /etc/apache2/conf-enabled/zz-tuning.conf
 COPY docker/php.ini /etc/php/8.4/mods-available/simplemappr.ini
@@ -76,6 +84,10 @@ RUN phpenmod simplemappr \
 
 # Megabytes per process. GDAL's default is 5% of host memory in every Apache worker, which outgrew the container limit.
 ENV GDAL_CACHEMAX=64
+
+# Records the build choice for the tests. PHP looks for the programs themselves, so changing this at runtime does nothing.
+ARG SIMPLEMAPPR_NATIVE_HELPERS
+ENV SIMPLEMAPPR_NATIVE_HELPERS=${SIMPLEMAPPR_NATIVE_HELPERS}
 
 EXPOSE 80
 ENTRYPOINT ["/srv/simplemappr/docker/entrypoint"]

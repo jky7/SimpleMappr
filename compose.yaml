@@ -19,7 +19,10 @@ services:
     restart: unless-stopped
   database-init:
     image: ${SIMPLEMAPPR_IMAGE:-simplemappr-runtime:local}
-    build: .
+    build: &runtime-build
+      context: .
+      args:
+        SIMPLEMAPPR_NATIVE_HELPERS: ${SIMPLEMAPPR_NATIVE_HELPERS:-1}
     depends_on:
       db:
         condition: service_healthy
@@ -48,7 +51,7 @@ services:
     restart: "no"
   assets-init:
     image: ${SIMPLEMAPPR_IMAGE:-simplemappr-runtime:local}
-    build: .
+    build: *runtime-build
     command: ["scripts/bootstrap-assets"]
     environment:
       SIMPLEMAPPR_ASSET_PROFILE: ${SIMPLEMAPPR_ASSET_PROFILE:-minimal-vector-v1}
@@ -58,7 +61,7 @@ services:
     restart: "no"
   app:
     image: ${SIMPLEMAPPR_IMAGE:-simplemappr-runtime:local}
-    build: .
+    build: *runtime-build
     depends_on:
       assets-init:
         condition: service_completed_successfully

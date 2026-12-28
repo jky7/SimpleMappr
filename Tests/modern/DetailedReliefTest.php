@@ -1,6 +1,7 @@
 <?php
 use PHPUnit\Framework\TestCase;
 use SimpleMappr\DetailedRelief;
+use SimpleMappr\RenderedImage;
 use SimpleMappr\ReliefTileCache;
 
 final class DetailedReliefTest extends TestCase
@@ -247,7 +248,10 @@ final class DetailedReliefTest extends TestCase
 
     public function testCompiledTileBakerMatchesPhpPixelForPixelAndRejectsBadInputs(): void
     {
-        self::assertTrue(is_executable(DetailedRelief::BAKER), 'Compiled C tile baker must be installed in the image.');
+        // Built with SIMPLEMAPPR_NATIVE_HELPERS=0 the helpers must be absent, and the rest of this test covers the PHP fallback.
+        $native=getenv('SIMPLEMAPPR_NATIVE_HELPERS')!=='0';
+        self::assertSame($native,is_executable(DetailedRelief::BAKER),'The C tile baker must match the build switch.');
+        self::assertSame($native,RenderedImage::hasPreviewEncoder(),'The C preview encoder must match the build switch.');
         // Exercise all 256 palette indices (x=0..255) across all 256 grey levels (y=0..255) plus a blank ocean tile.
         $gradGreyImg=imagecreatetruecolor(256,256);
         for ($y=0;$y<256;$y++) {
