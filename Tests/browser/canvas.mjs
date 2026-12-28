@@ -172,10 +172,10 @@ for(const name of (process.env.SIMPLEMAPPR_BROWSERS||'chromium,firefox').split('
   });
   await check('full screen',async()=>{
    const page=await visit('canvas',document(maps[2],'png')),before=await pixels(page,'img.picture'),size=label=>page.getByRole('radio',{name:label}),fills=async(width,height)=>{await expect.poll(()=>page.evaluate(()=>{const image=document.querySelector('img.picture');return image?`${image.naturalWidth}x${image.naturalHeight}`:'';})).toBe(`${width}x${height}`);await page.locator('#figure[data-ready=true] img.picture').waitFor();expect(await page.locator('#figure').boundingBox()).toEqual({x:0,y:0,width,height});};
-   await page.locator('.strip-b').first().click();await size(/^Full screen/).click();await fills(1365,900);await page.keyboard.press('Escape');await expect(page.locator('aside.panel')).toBeHidden();await page.waitForTimeout(500);
+   await page.locator('.strip-b').last().click();await size(/^Full screen/).click();await fills(1365,900);await page.keyboard.press('Escape');await expect(page.locator('aside.panel')).toBeHidden();await page.waitForTimeout(500);
    const {violations}=await new AxeBuilder({page}).withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa']).analyze();expect(violations.map(({id,nodes})=>[id,nodes[0].target])).toEqual([]);await page.screenshot({path:path.join(output,`${name}-canvas-full.png`)});
    await page.setViewportSize({width:1100,height:700});await fills(1100,700);await page.getByRole('button',{name:'Data',exact:true}).click();await expect(page.locator('aside.panel')).toBeVisible();await page.setViewportSize({width:1365,height:900});await fills(1365,900);
-   await page.locator('.strip-b').first().click();await size(/^Standard/).click();await expect.poll(async()=>(await pixels(page,'img.picture')).hash).toBe(before.hash);
+   await page.locator('.strip-b').last().click();await size(/^Standard/).click();await expect.poll(async()=>(await pixels(page,'img.picture')).hash).toBe(before.hash);
    // Full screen is Beta UI state: switching to Classic opens Classic in its clean 900x450 layout with Settings open and Download unclipped, and returning to Beta restores full screen.
    await size(/^Full screen/).click();await fills(1365,900);await page.keyboard.press('Escape');
    await expect.poll(()=>page.evaluate(()=>localStorage.getItem('simplemappr.canvas.screen'))).toBe('{"w":900,"h":450}');
@@ -189,7 +189,7 @@ for(const name of (process.env.SIMPLEMAPPR_BROWSERS||'chromium,firefox').split('
    // Returning to Beta restores Full screen automatically.
    await page.goto(site+'/beta');await fills(1365,900);
    // Explicit printed figure sizes carry over pixel-identically to Classic without clipping or sidebar overlap.
-   await page.locator('.strip-b').first().click();await size(/^One column/).click();await page.keyboard.press('Escape');
+   await page.locator('.strip-b').last().click();await size(/^One column/).click();await page.keyboard.press('Escape');
    await expect.poll(()=>page.evaluate(()=>document.querySelector('img.picture')?.naturalWidth)).toBe(440);
    await page.locator('#figure[data-ready=true] img.picture').waitFor();
    await expect.poll(()=>page.evaluate(()=>JSON.parse(localStorage.getItem('simplemappr.editor.v1.guest')||'{}').current?.width)).toBe(440);
@@ -207,9 +207,32 @@ for(const name of (process.env.SIMPLEMAPPR_BROWSERS||'chromium,firefox').split('
    await expect(classicOneCol.locator('#mapTools')).toBeVisible();
    await classicOneCol.context().close();await page.context().close();
   });
+  await check('map size fields and resize handle',async()=>{
+   const page=await visit('canvas',document(maps[2],'png')),sizes=[],field=label=>page.getByRole('textbox',{name:label+' mm'}),current=()=>page.evaluate(()=>{const map=JSON.parse(localStorage.getItem('simplemappr.editor.v1.guest')).current;return [map.width,map.height];}),ready=async(w,h)=>{await expect.poll(()=>page.evaluate(()=>{const image=document.querySelector('img.picture');return image?`${image.naturalWidth}x${image.naturalHeight}`:'';})).toBe(`${w}x${h}`);await page.locator('#figure[data-ready=true]').waitFor();await expect.poll(current).toEqual([w,h]);};
+   page.on('request',request=>{if(request.url().endsWith('/application.json')){const form=new URLSearchParams(request.postData()||'');sizes.push(`${form.get('width')}x${form.get('height')}`);}});
+   // The legend is on the left, the size on the right.
+   await page.waitForTimeout(500);const [legend,size,figure]=await Promise.all(['img.legend','.strip-b','#figure'].map(part=>page.locator(part).last().boundingBox()));
+   expect(Math.abs(legend.x-figure.x)).toBeLessThan(2);expect(Math.abs(size.x+size.width+16-figure.x-figure.width)).toBeLessThan(2);
+   // Going from one field to the other draws nothing; leaving both draws once.
+   await page.locator('.strip-b').last().click();await field('Height').fill('60');await field('Width').click();await page.waitForTimeout(700);expect(sizes).not.toContain('900x310');expect(await current()).toEqual([900,450]);
+   await field('Width').fill('120');await field('Width').press('Enter');await ready(621,310);expect(sizes).not.toContain('900x310');expect(sizes).not.toContain('621x450');
+   // Closing the box applies what was typed, and choosing a listed size replaces it.
+   await field('Width').fill('100');await page.keyboard.press('Escape');await ready(517,310);sizes.length=0;
+   await page.locator('.strip-b').last().click();await field('Width').fill('50');await page.getByRole('radio',{name:/^Standard/}).click();await ready(900,450);expect(sizes).not.toContain('259x310');await page.keyboard.press('Escape');
+   // The handle shows an outline while it is held and resizes once when it is let go.
+   const handle=page.getByRole('button',{name:'Resize the map'}),grab=async(dx,dy)=>{const b=await handle.boundingBox(),x=b.x+b.width/2,y=b.y+b.height/2;await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x+dx,y+dy,{steps:5});};
+   await grab(-200,60);await expect(page.locator('.overlay .sizing')).toBeVisible();await page.screenshot({path:path.join(output,`${name}-canvas-resize.png`)});await page.waitForTimeout(500);expect(await current()).toEqual([900,450]);
+   await page.keyboard.press('Escape');await page.mouse.up();await expect(page.locator('.overlay .sizing')).toHaveCount(0);expect(await current()).toEqual([900,450]);
+   await grab(-200,60);const label=(await page.locator('.size-tag').textContent()).match(/\d+/g).map(Number);await page.mouse.up();const [w,h]=label.map(mm=>Math.round(mm/(174/900)));await ready(w,h);
+   await page.screenshot({path:path.join(output,`${name}-canvas-resized.png`)});
+   // The visitor's size survives a reload. (The test's own stored map is only put in place once.)
+   const kept=await page.evaluate(()=>JSON.parse(localStorage.getItem('simplemappr.editor.v1.guest')).current),again=await visit('canvas',kept);await expect(again.locator('.strip-b').last()).toContainText(`${label[0]} × ${label[1]} mm`);
+   await again.locator('.strip-b').last().click();await again.getByRole('radio',{name:/^Full screen/}).click();await again.keyboard.press('Escape');await expect(again.getByRole('button',{name:'Resize the map'})).toHaveCount(0);
+   await again.context().close();await page.context().close();return {resized:label};
+  });
   await check('full screen pan keeps visited views behind the drag and clears on style edits',async()=>{
    const page=await visit('canvas',document({name:'pan',layers:['countries'],bbox_map:'-130,20,-50,60'},'png'));
-   await page.locator('.strip-b').first().click();await page.getByRole('radio',{name:/^Full screen/}).click();await page.keyboard.press('Escape');
+   await page.locator('.strip-b').last().click();await page.getByRole('radio',{name:/^Full screen/}).click();await page.keyboard.press('Escape');
    await expect.poll(()=>page.evaluate(()=>{const img=document.querySelector('img.picture');return img?`${img.naturalWidth}x${img.naturalHeight}`:'';})).toBe('1365x900');
    await page.locator('#figure[data-ready=true] img.picture').waitFor();
    const shots=()=>page.evaluate(()=>[...document.querySelectorAll('#figure img.shot')].map(img=>{const r=img.getBoundingClientRect();return {src:img.src,picture:img.classList.contains('picture'),complete:img.complete,w:img.naturalWidth,left:Math.round(r.left),right:Math.round(r.right)};}));

@@ -218,6 +218,7 @@ export const fr: Record<string, string> = {
   'Replace instead': 'Remplacer plutôt',
   'Replace it': 'Remplacer',
   'Replace the saved map?': 'Remplacer la carte enregistrée ?',
+  'Resize the map': 'Redimensionner la carte',
   'Resolution': 'Résolution',
   'RESOLVE ecoregions': 'Écorégions RESOLVE',
   'Rivers': 'Rivières',
