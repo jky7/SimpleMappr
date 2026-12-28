@@ -274,6 +274,14 @@ test('accordion headings act as buttons with labeled regions without nested focu
 test('keyboard rotation updates canonical form rotation and announced slider value',t=>{
  const e=finish(t,editor());e.$('#form-mapper').append('<input id="rotation" name="rotation">');e.$('body').append('<div id="mapControls"><div class="thumb"></div><ul class="overview"><li></li></ul></div>');e.p.setRotation(45);assert.equal(e.$('#rotation').val(),'45');assert.equal(e.$('#mapControls .thumb').attr('aria-valuenow'),'45');
 });
+test('the rotation handle turns with its place on the ring, also while it is dragged',async t=>{
+ const e=finish(t,editor());e.$('#form-mapper').append('<input id="rotation" name="rotation">');
+ e.$('body').append('<div id="mapControls" style="width:60px;height:60px"><div class="thumb" style="width:32px;height:18px"></div><ul class="overview"><li></li></ul></div>');
+ const turned=async()=>{await new Promise(done=>e.w.setTimeout(done,0));return parseFloat(e.$('#mapControls')[0].style.getPropertyValue('--map-rotation'));};
+ e.p.turnHandle();
+ for(const angle of [0,45,90,-90]){e.p.setRotation(angle);const got=await turned();assert.ok(Math.abs(got-angle)<2,`${angle} gave ${got}`);}
+ e.$('#mapControls .thumb').css({left:'14px',top:'49px'});assert.ok(Math.abs(await turned())>178,'the slider plugin only moves the handle');
+});
 test('mouse rotation updates the announced slider value before rendering',t=>{
  const e=finish(t,editor());e.$('#form-mapper').append('<input id="rotation" name="rotation">');e.$('body').append('<div id="mapControls"><div class="thumb" aria-valuenow="0"></div><ul class="overview"><li data-rotate="85"></li></ul></div>');
  let rendered=0;e.p.showMap=()=>{rendered++;};e.p.performRotation(e.$('#mapControls li')[0]);

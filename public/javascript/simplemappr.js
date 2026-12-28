@@ -2820,6 +2820,21 @@ var SimpleMappr = (function($, window, document) {
           self.unusedVariables(index);
           if($('#map-loader').find('span.mapper-loading-spinner').is(':hidden')) { self.performRotation(element); }
       }});
+      this.turnHandle();
+    },
+
+    // The handle is an arc of the ring, so it has to turn as it moves. The slider plugin only reports where a drag
+    // ends, so read the angle from the position that it and setRotation give the handle.
+    turnHandle: function() {
+      var control = $('#mapControls'), thumb = control.find('div.thumb');
+      if (!thumb.length) { return; }
+      function turn() {
+        var x = parseFloat(thumb[0].style.left) + (thumb.outerWidth() - control.outerWidth()) / 2,
+            y = parseFloat(thumb[0].style.top) + (thumb.outerHeight() - control.outerHeight()) / 2;
+        if (x || y) { control[0].style.setProperty('--map-rotation', Math.atan2(x, -y) * 180 / Math.PI + 'deg'); }
+      }
+      new window.MutationObserver(turn).observe(thumb[0], {attributes: true, attributeFilter: ['style']});
+      turn();
     },
 
     updateTabHash: function(index) {

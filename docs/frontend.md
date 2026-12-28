@@ -128,6 +128,8 @@ About, API, Feedback and Help are tab fragments loaded by XHR. Opening one direc
 - Dragging again before the render arrives adds to the pending offset. The next drag or wheel zoom can start anywhere in the map frame, including parts still waiting for a picture.
 - A failed render snaps the image back.
 
+**Rotate**: in Classic, drag the curved arrow on the ring around the pan arrows, or focus it and press Left or Right. It moves in 5° steps. `turnHandle` keeps the arrow lying along the ring.
+
 **Wheel to zoom**:
 - Both editors use `wheelSteps`/`wheelScale` (`1.4×` per notch, continuous for fractional trackpad/pinch deltas, clamped to `1.4⁶` ≈ `7.5×` per gesture) around the pointer.
 - One render is sent 110 ms after the wheel stops, with the updated absolute `bbox_map`.

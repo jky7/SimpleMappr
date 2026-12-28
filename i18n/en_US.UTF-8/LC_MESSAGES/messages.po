@@ -948,6 +948,9 @@ msgid "download ctrl+d"
 msgstr ""
 
 #: .views/main.php:128
+msgid "rotate map"
+msgstr ""
+
 msgid "pan up"
 msgstr ""
 
