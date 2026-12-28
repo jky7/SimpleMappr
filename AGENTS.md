@@ -130,6 +130,7 @@ curl --fail http://127.0.0.1:8080/_runtime
 - Push and open PRs for this repo as the `jky7` GitHub account. If `gh auth status` shows another active account, run `gh auth switch -u jky7` first.
 
 - Publish with the manual `Publish release` workflow (enter a version such as `4.1`). It refuses unless `Private release checks` passed on master, then `scripts/set-release-version` updates `CITATION.cff` and the About citation, commits, tags `vVERSION` and creates the release; Zenodo archives it. The all-versions DOI `10.5281/zenodo.23626206` never changes. Deploy afterwards.
+- `Private release checks` runs in full on every push to master and on pull requests that could affect the deployed app. Pull requests that only touch `docs/`, root `*.md` files, `scripts/deploy` or `Tests/operations/` get just the quick job. Add a path to that list in `release.yml` only if neither the app nor a test in the full run uses it.
 - Optional-dataset gates need the `optional_assets` workflow input.
 - Every `SIMPLEMAPPR_*` variable in `compose.yaml` must be in `ENV_KEYS` in `scripts/release_bundle.py` (a test checks this), or backups, restores and owner password changes reject the `.env`.
 - `scripts/backup` retains the running image under a `simplemappr-backup:` tag. `scripts/restore` only creates new projects and verifies the bundle before touching Docker.

@@ -15,7 +15,36 @@ concurrency:
   group: release-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  quick:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      app: ${{ steps.changes.outputs.app }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      # A pull request that only touches these files cannot change the deployed app, so it skips the full run below.
+      # Anything else gets the full run, and so does every push to master: publishing a release relies on it.
+      - name: Decide whether the app could be affected
+        id: changes
+        run: |
+          app=true
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            files=$(git diff --name-only --no-renames HEAD^1 HEAD)
+            others=$(grep -vE '^(docs/.*|[^/]+\.md|scripts/deploy|Tests/operations/.*)$' <<<"$files" || true)
+            if [ -n "$files" ] && [ -z "$others" ]; then app=false; fi
+          fi
+          echo "app=$app" >> "$GITHUB_OUTPUT"
+          echo "Full run needed: $app"
+      - name: Deploy, backup and script tests
+        run: |
+          python3 -B -m unittest discover -s Tests/operations -p 'test_*.py'
+          python3 -B -m unittest discover -s Tests/browser -p 'test_*.py'
   runtime:
+    needs: quick
+    if: needs.quick.outputs.app == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
@@ -48,8 +77,6 @@ jobs:
           docker compose --env-file "$SIMPLEMAPPR_CI_ENV" exec -T app vendor/bin/phpunit -c Tests/phpunit.modern.xml > build/receipts/phpunit.log
           Tests/smoke/check-persistence > build/receipts/persistence.log
           Tests/smoke/check-import-boundary > build/receipts/import-boundary.log
-          python3 -B -m unittest discover -s Tests/operations -p 'test_*.py'
-          python3 -B -m unittest discover -s Tests/browser -p 'test_*.py'
       - name: Google and GitHub sign-in over isolated HTTPS
         run: |
           docker build -t simplemappr-browser-contract:local Tests/browser
