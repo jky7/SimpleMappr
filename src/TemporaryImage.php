@@ -20,6 +20,15 @@ final class TemporaryImage
         });
     }
 
+    public static function writeBytes(string $bytes, string $extension = 'png'): array
+    {
+        return self::store($extension, static function (string $path) use ($bytes) {
+            if (file_put_contents($path, $bytes, LOCK_EX) !== strlen($bytes)) {
+                throw new \RuntimeException('Preview storage is unavailable.');
+            }
+        });
+    }
+
     /** Paths written during this request, keyed by the URL returned to the caller. */
     public static function written(): array
     {

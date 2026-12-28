@@ -86,8 +86,10 @@ test('previewScale stays 1 on 1x screens and caps native HiDPI scale within serv
  assert.equal(api.previewScale(1715,1010,1.111),1.11);
  assert.equal(api.previewScale(900,450,2),2);
  assert.equal(api.previewScale(900,450,3),2,'capped at 2x');
- const big=api.previewScale(3840,2160,2);
- assert.ok(big>=1&&big<=2&&Math.round(3840*big)<=5000&&Math.round(3840*big)*Math.round(2160*big)<=8500000);
+ const fullHdRetina=api.previewScale(1920,1080,2);
+ assert.equal(fullHdRetina,1.38,'2x full-screen stays within the 4 MP preview pixel budget');
+ assert.ok(Math.round(1920*fullHdRetina)*Math.round(1080*fullHdRetina)<=4000000);
+ assert.equal(api.previewScale(3840,2160,2),1,'already above 4 MP stays 1x');
 });
 test('layers are sent in the order of the classic checkboxes, which decides what is drawn on top',()=>{
  const d={...doc.blankDoc(),on:{relief:true,grid:true,countrynames:true,lakenames:true,rivers:true,countries:true,retired:true}},sent=[...doc.previewForm(d).keys()].filter(k=>k.startsWith('layers'));
