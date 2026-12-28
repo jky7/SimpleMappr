@@ -65,6 +65,21 @@ for(const name of browsers){
    await expect(cache).toHaveCount(0);
    return {};
   });
+  if(scenarios.includes('preview'))await scenario('drag-from-blank',async()=>{
+   const image=page.locator('#mapOutputImage'),box=await image.boundingBox(),at=async()=>(await image.boundingBox()).x-box.x;
+   const selected=()=>page.evaluate(()=>{const s=getSelection();return s.rangeCount>0&&!s.isCollapsed&&s.containsNode(document.querySelector('#mapOutputImage'),true);});
+   let release;const held=new Promise(resolve=>{release=resolve;}),hold=async route=>{await held;await route.continue().catch(()=>{});};
+   await page.route('**/application.json',hold);
+   try{
+    await page.mouse.move(box.x+800,box.y+200);await page.mouse.down();await page.mouse.move(box.x+150,box.y+200,{steps:4});await page.mouse.up();
+    expect(await at()).toBeCloseTo(-650,0);
+    expect(await page.evaluate(([x,y])=>document.elementFromPoint(x,y).id,[box.x+600,box.y+300])).toBe('mapOutput');
+    await page.mouse.move(box.x+600,box.y+300);await page.mouse.down();await page.mouse.move(box.x+500,box.y+100,{steps:4});
+    expect(await selected()).toBe(false);expect(await at()).toBeCloseTo(-750,0);await page.mouse.up();
+   }finally{release();await page.unroute('**/application.json',hold);}
+   await expect(page.locator('#mapOutput')).not.toHaveClass(/mapper-panned/);
+   return {};
+  });
   if(scenarios.includes('preview'))await scenario('preview',async()=>{await group('coords','Browser Montréal','45.5019,-73.5674\n43.6532,-79.3832');return {dimensions:await preview()};});
   if(scenarios.includes('mixed'))await scenario('mixed',async()=>{
    await group('wkt','Browser drawing','POLYGON((-84 40,-70 40,-70 50,-84 50,-84 40))');

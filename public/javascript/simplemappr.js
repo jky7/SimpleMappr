@@ -493,6 +493,10 @@ var SimpleMappr = (function($, window, document) {
       this.vars.wheelZoom = null;
       if (this.vars.wheelSettleMs === undefined) { this.vars.wheelSettleMs = 110; }
 
+      // While a view waits for its render, the frame also shows older previews or white around the moved image. A gesture
+      // may start there too; otherwise the browser would select the images. At rest the frame can be wider than the map.
+      function onMap(target) { return target === image[0] || (target === map[0] && map.hasClass('mapper-panned')); }
+
       function finish(event, commit) {
         var drag = self.vars.pointerDrag;
         if (!drag || event.pointerId !== drag.id) { return; }
@@ -504,16 +508,16 @@ var SimpleMappr = (function($, window, document) {
         self.commitView({x: drag.base.x + drag.last.x, y: drag.base.y + drag.last.y, s: drag.base.s}, drag.frame);
       }
 
-      image.on('dragstart.simplemapprPan', function(event) { event.preventDefault(); });
-      image.on('pointerdown.simplemapprPan', function(event) {
+      map.on('dragstart.simplemapprPan', function(event) { event.preventDefault(); });
+      map.on('pointerdown.simplemapprPan', function(event) {
         var e = event.originalEvent || event;
-        if (e.button !== 0 || e.pointerType === 'touch' || !self.vars.picture || map.find('div.jcrop-holder').length || self.vars.pointerDrag) { return; }
+        if (!onMap(e.target) || e.button !== 0 || e.pointerType === 'touch' || !self.vars.picture || map.find('div.jcrop-holder').length || self.vars.pointerDrag) { return; }
         if (self.vars.wheelZoom) { self.settleWheel(); }
         var view = self.vars.pendingView;
         self.vars.pointerDrag = {id: e.pointerId, x: e.clientX, y: e.clientY, active: false, last: {x: 0, y: 0}, base: {x: view.x, y: view.y, s: view.s}, frame: self.viewFrame()};
         if (image[0].setPointerCapture) { try { image[0].setPointerCapture(e.pointerId); } catch (error) { /* pointer already gone */ } }
       });
-      image.on('pointermove.simplemapprPan', function(event) {
+      map.on('pointermove.simplemapprPan', function(event) {
         var e = event.originalEvent || event, drag = self.vars.pointerDrag;
         if (!drag || e.pointerId !== drag.id) { return; }
         var dx = e.clientX - drag.x, dy = e.clientY - drag.y;
@@ -523,8 +527,8 @@ var SimpleMappr = (function($, window, document) {
         drag.last = {x: dx, y: dy};
         self.showView({x: drag.base.x + dx, y: drag.base.y + dy, s: drag.base.s});
       });
-      image.on('pointerup.simplemapprPan', function(event) { finish(event.originalEvent || event, true); });
-      image.on('pointercancel.simplemapprPan lostpointercapture.simplemapprPan', function(event) { finish(event.originalEvent || event, false); });
+      map.on('pointerup.simplemapprPan', function(event) { finish(event.originalEvent || event, true); });
+      map.on('pointercancel.simplemapprPan lostpointercapture.simplemapprPan', function(event) { finish(event.originalEvent || event, false); });
       map.on('keydown.simplemapprPan', function(event) {
         var drag = self.vars.pointerDrag;
         if (drag && event.key === 'Escape') { finish({pointerId: drag.id, clientX: drag.x, clientY: drag.y}, false); }
@@ -533,7 +537,7 @@ var SimpleMappr = (function($, window, document) {
       // Scrolling over the map zooms 1.4x per notch around the pointer. The image scales at once and one render is
       // sent when the wheel settles; trackpad pinches arrive as small Ctrl+wheel steps and add up the same way.
       map[0].addEventListener('wheel', function(event) {
-        if (event.target !== image[0] || self.vars.pointerDrag || !self.vars.picture || map.find('div.jcrop-holder').length) { return; }
+        if (!onMap(event.target) || self.vars.pointerDrag || !self.vars.picture || map.find('div.jcrop-holder').length) { return; }
         event.preventDefault();
         // Read the unit before the value: Firefox otherwise exposes compatibility pixel deltas.
         var steps = MapCore.wheelSteps(event), wheel = self.vars.wheelZoom;

@@ -125,7 +125,7 @@ About, API, Feedback and Help are tab fragments loaded by XHR. Opening one direc
 - During drags and wheel zooms, both editors reuse decoded server previews behind the moving image until the new preview loads (up to 12 previous frames within 24 megapixels, always allowing one, plus any idle surroundings frame). A changed map style or size starts a fresh cache.
 - Movement under 4 px counts as a click, so double-click zoom still works. Escape cancels.
 - Touch and the zoom, crop and query tools never pan in Classic.
-- Dragging again before the render arrives adds to the pending offset.
+- Dragging again before the render arrives adds to the pending offset. The next drag or wheel zoom can start anywhere in the map frame, including parts still waiting for a picture.
 - A failed render snaps the image back.
 
 **Wheel to zoom**:
