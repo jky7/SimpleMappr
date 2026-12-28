@@ -10,6 +10,7 @@ import { DISTINCT } from './markers';
 import { joinGroups as join, decodeText, structured } from './shared';
 import { COLORS } from './colors';
 import { fingerprint, readMap } from './persist';
+import { isZip, readWorkbook } from './xlsx';
 import { n, t } from './i18n';
 import type { Kind } from './types';
 
@@ -68,7 +69,7 @@ export function finishDrawing(shape: 'POLYGON' | 'LINESTRING', corners: XY[]) {
 }
 
 /* ---- Bringing data in ---- */
-export const ACCEPT = '.csv,.tsv,.txt,.wkt,.json,.geojson,.kml,.xml,.rss';
+export const ACCEPT = '.xlsx,.csv,.tsv,.txt,.wkt,.json,.geojson,.kml,.xml,.rss';
 function merge(points: Group[], wkt: Group[], dropped: number) {
   const d = act().doc;
   const P = join(d.points, points, newPoints, 'points'), W = join(d.wkt, wkt, newArea, 'wkt');
@@ -92,11 +93,19 @@ export async function importText(text: string, name = 'pasted.txt') {
     else merge(r.coords, r.wkt, r.bad_drawings.length);
   } catch (e) { toast.error(t('Nothing was imported'), { description: (e as Error).message }); }
 }
-/** Reads the text encodings spreadsheets really save: UTF-8, UTF-16 with its mark, and Windows-1252. */
+/** Reads Excel workbooks, and the text encodings spreadsheets really save: UTF-8, UTF-16 with its mark, and Windows-1252. */
 export async function importAny(file: File) {
   if (file.size > 5 * 1024 * 1024) { toast.error(t('That file is larger than 5 MiB')); return; }
-  const s = decodeText(new Uint8Array(await file.arrayBuffer()));
-  if (s.includes('\0')) { toast.error(t('That is not a text file'), { description: t('Save the spreadsheet as CSV and try again.') }); return; }
+  const b = new Uint8Array(await file.arrayBuffer());
+  if (isZip(b)) {
+    const sheet = await readWorkbook(b).catch(() => null);
+    if (sheet === null) toast.error(t('That file could not be read'), { description: t('Spreadsheets have to be .xlsx or .csv, without a password. Open yours in Excel or Google Sheets, save it as one of those and try again.') });
+    else if (!sheet) toast.error(t('Nothing was imported'), { description: t('The spreadsheet is empty.') });
+    else await importText(sheet, 'spreadsheet.csv');
+    return;
+  }
+  const s = decodeText(b);
+  if (s.includes('\0')) { toast.error(t('That file could not be read'), { description: t('Spreadsheets have to be .xlsx or .csv, without a password. Open yours in Excel or Google Sheets, save it as one of those and try again.') }); return; }
   await importText(s, /\.\w+$/.test(file.name) ? file.name : 'import.txt');
 }
 
