@@ -102,7 +102,7 @@ From a workstation: `ssh HOST 'cd simplemappr && git pull -q --ff-only && script
 
 - When `views/` changed, it stops the app briefly and moves aside the compiled template cache, leaving preview images untouched.
 - The previous `.env` is kept in `~/.local/state/simplemappr-deploy`. Only the image line is rewritten.
-- A successful deploy then cleans up. It keeps the three newest deploy images, the running one and the one before it, and removes older ones. It also removes Docker build cache that has not been used for a week, for every project on the host. Backup images (`simplemappr-backup:`) are never removed.
+- A successful deploy then cleans up. It keeps the three newest deploy images, the running one and the one before it, and removes older ones. It also removes Docker build cache that has not been used for a week, for every project on the host. Backup images (`simplemappr-backup:`) follow the same rule, so [older backups](backup-restore.md#back-up) can lose the image that restoring needs.
 - `.twig-before-deploy-*` directories are small and are not pruned.
 - PHP code is cached until restart, so always deploy a new image rather than editing files in a running container.
 

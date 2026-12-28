@@ -6,7 +6,7 @@
 # Pulls fast-forward only, builds and tags the image with the commit, checks that it starts as www-data,
 # swaps the app container, retires stale compiled Twig templates when views changed, runs HTTP checks
 # inside the container and rolls back to the previous image if they fail. The site stays up during the build.
-# After a successful deploy it removes old deploy images and build cache that has not been used for a week.
+# After a successful deploy it removes old deploy images, old backup images and build cache unused for a week.
 set -euo pipefail
 umask 022
 
@@ -155,10 +155,10 @@ swap_to() {
     docker compose up -d --wait || return 1
 }
 
-# Keep the three newest deploy images, and always the running one and the one before it. Only this script's commit
-# tags are considered, so backup tags stay, and without --force docker refuses to remove an image a container uses.
+# Keep the three newest deploy images and the three newest that scripts/backup retained, and always the running one and
+# the one before it. Other tags stay, and without --force docker refuses to remove an image a container uses.
 cleanup() {
-    local tags tag kept=0 removed=0
+    local tags tag id keep kept=0 removed=0 backups=0
     tags=$(docker image ls --format '{{.Tag}}' "$repo") || return 1
     while read -r tag; do
         [[ $tag =~ ^[0-9a-f]{7,40}$ ]] || continue
@@ -166,8 +166,20 @@ cleanup() {
         if [ "$kept" -le 3 ] || [ "$tag" = "$new" ] || [ "$tag" = "$old_tag" ]; then continue; fi
         if docker image rm "$repo:$tag" >/dev/null 2>&1; then removed=$((removed + 1)); fi
     done <<<"$tags"
+    # A backup can be newer than its image, so match the two protected images by ID and not by age.
+    keep=$(docker image inspect --format '{{.Id}}' "$image") || return 1
+    if [ -n "$current" ]; then keep+=" $(docker image inspect --format '{{.Id}}' "$current" 2>/dev/null || true)"; fi
+    tags=$(docker image ls --format '{{.Tag}}' simplemappr-backup) || return 1
+    kept=0
+    while read -r tag; do
+        [[ $tag =~ ^sha256-[0-9a-f]{64}$ ]] || continue
+        kept=$((kept + 1)) id="sha256:${tag#sha256-}"
+        if [ "$kept" -le 3 ] || [[ " $keep " == *" $id "* ]]; then continue; fi
+        if docker image rm "simplemappr-backup:$tag" >/dev/null 2>&1; then backups=$((backups + 1)); fi
+    done <<<"$tags"
     docker builder prune --force --filter until=168h >/dev/null || return 1
-    echo "removed $removed old deploy images and build cache unused for a week"
+    echo "removed $removed old deploy images, $backups old backup images and build cache unused for a week"
+    if [ "$backups" -gt 0 ]; then echo "backups made with the removed images keep their database copy, but scripts/restore can no longer use them"; fi
 }
 
 if swap_to "$image" && smoke; then

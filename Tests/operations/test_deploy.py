@@ -22,9 +22,10 @@ case "$1 $2" in
          echo '<h1 id="site-title">SimpleMappr</h1>'
          head -c 300000 /dev/zero | tr '\0' 'x' || exit 141 ;;
     esac ;;
-  "image ls") [ -n "$FAKE_LS_FAILS" ] && exit 1; printf '%s\n' $FAKE_TAGS; exit 0 ;;
+  "image ls") [ -n "$FAKE_LS_FAILS" ] && exit 1; case "$*" in *simplemappr-backup) printf '%s\n' $FAKE_BACKUP_TAGS ;; *) printf '%s\n' $FAKE_TAGS ;; esac; exit 0 ;;
   "image rm") [ "$3" = "$FAKE_IN_USE" ] && exit 1; exit 0 ;;
-  "image inspect") [ -n "$FAKE_NO_PREVIOUS" ] && exit 1; exit 0 ;;
+  "image inspect") [ -n "$FAKE_NO_PREVIOUS" ] && exit 1
+    case "$*" in *"$FAKE_PREVIOUS") echo "$FAKE_PREVIOUS_ID" ;; *) echo sha256:new ;; esac; exit 0 ;;
   "compose up") [ "$SIMPLEMAPPR_IMAGE" = "$FAKE_UNHEALTHY_IMAGE" ] && exit 1; exit 0 ;;
   "compose run") echo "retired 3 compiled template directories, left 0 unverified" ;;
 esac
@@ -72,7 +73,7 @@ class DeployTest(unittest.TestCase):
         self.state = self.tmp / 'state'
         self.env = {**self.git_env, 'PATH': '%s:%s' % (self.bin, os.environ['PATH']), 'FAKE_LOG': str(self.log), 'SIMPLEMAPPR_DEPLOY_STATE': str(self.state),
                     'HOME': str(self.tmp), 'FAKE_BAD_IMAGE': '', 'FAKE_UNHEALTHY_IMAGE': '', 'FAKE_NO_PREVIOUS': '',
-                    'FAKE_TAGS': '', 'FAKE_IN_USE': '', 'FAKE_LS_FAILS': ''}
+                    'FAKE_TAGS': '', 'FAKE_BACKUP_TAGS': '', 'FAKE_PREVIOUS': 'none', 'FAKE_PREVIOUS_ID': '', 'FAKE_IN_USE': '', 'FAKE_LS_FAILS': ''}
 
     def commit(self, repo, message):
         run('git', 'add', '-A', cwd=repo, env=self.git_env)
@@ -164,11 +165,21 @@ class DeployTest(unittest.TestCase):
         self.assertIn('builder prune --force --filter until=168h', self.calls())
         self.assertFalse([call for call in self.calls() if call.startswith('image rm') and '-f' in call.split()])
 
+    def test_success_removes_old_backup_images_but_not_recent_or_previous_ones(self):
+        self.push('two')
+        ids = [digit * 64 for digit in '123456']
+        tags = ['sha256-' + ids[0], 'keep-me', 'sha256-' + ids[1], 'sha256-' + ids[2], 'sha256-' + ids[3], 'sha256-' + ids[4], 'sha256-' + ids[5]]
+        result = self.deploy(FAKE_BACKUP_TAGS=' '.join(tags), FAKE_PREVIOUS='simplemappr-detailed:%s' % self.first, FAKE_PREVIOUS_ID='sha256:' + ids[4])
+        self.assertEqual(self.removed(), ['simplemappr-backup:sha256-' + ids[3], 'simplemappr-backup:sha256-' + ids[5]])
+        self.assertIn('2 old backup images', result.stdout)
+        self.assertIn('scripts/restore can no longer use them', result.stdout)
+
     def test_nothing_is_cleaned_up_after_a_rollback_or_dry_run(self):
         new = self.push('two')
         tags = 'aaaaaa1 aaaaaa2 aaaaaa3 aaaaaa4'
-        self.deploy('--dry-run', FAKE_TAGS=tags)
-        self.deploy(check=False, FAKE_TAGS=tags, FAKE_BAD_IMAGE='simplemappr-detailed:%s' % new)
+        backups = ' '.join('sha256-' + digit * 64 for digit in '12345')
+        self.deploy('--dry-run', FAKE_TAGS=tags, FAKE_BACKUP_TAGS=backups)
+        self.deploy(check=False, FAKE_TAGS=tags, FAKE_BACKUP_TAGS=backups, FAKE_BAD_IMAGE='simplemappr-detailed:%s' % new)
         self.assertEqual(self.removed(), [])
         self.assertFalse([call for call in self.calls() if call.startswith('builder prune')])
 
