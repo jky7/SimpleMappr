@@ -228,6 +228,9 @@ msgid "Download"
 msgstr "Télécharger"
 
 #: .index.php:108
+msgid "rotate map"
+msgstr "faire pivoter la carte"
+
 msgid "pan up"
 msgstr "déplacer vers le haut"
 

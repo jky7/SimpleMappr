@@ -148,7 +148,12 @@ button[disabled], button[disabled]:hover, button[disabled]:active{color:#666 !im
 #mapControls .viewport{height:60px;width:60px;position:relative;margin:0 auto;overflow:hidden;background-color:#fff;opacity:0.2;border-radius:30px;}
 #mapControls .overview{position: absolute; width:58px;list-style:none;margin:0;padding:0;left:0;top:0;}
 #mapControls li{height:60px;width:60px;float:left;position:relative;}
-#mapControls .thumb{cursor:pointer;width:12px;height:12px;position:absolute;cursor:pointer;}
+#mapControls .thumb{position:absolute;width:32px;height:18px;border-radius:9px;color:#333;cursor:grab;transform:rotate(var(--map-rotation,0deg));}
+#mapControls .thumb svg{display:block;width:32px;height:18px;fill:currentColor;stroke:none;}
+#mapControls .thumb .arc{fill:none;stroke:currentColor;stroke-width:3.2;}
+#mapControls .thumb .halo{fill:none;stroke:#fff;stroke-width:5.5;stroke-linejoin:round;}
+#mapControls .thumb:hover{color:#176caf;}
+#mapControls .thumb:active{cursor:grabbing;}
 #mapControls .dot{display:none;}
 #mapControls span{display: none;}
 #badRecordsWarning{display:none;font-size:0.5em;font-weight:bold;position:absolute;top:0px;right:5%;color:#ff0000;height:27px;line-height:27px;text-transform:uppercase;z-index:10;background-color:rgba(255,255,255,0.9);}

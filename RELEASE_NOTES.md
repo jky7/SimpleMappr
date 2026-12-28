@@ -11,6 +11,7 @@
 - **Sharper previews:** High-resolution screens get previews at up to 2× their logical size. Downloads are unchanged by this (#82).
 - **Smoother pan and zoom:** Recently seen views stay behind the map while you drag or zoom, and the wheel responds sooner (#81, #83).
 - **Dragging from blank areas:** In the classic editor, a drag or scroll that starts where the map is still loading now moves the map. Before, it did nothing and could turn the map blue (#93).
+- **Rotation handle:** The classic editor's rotation control, above the pan arrows, is now a curved two-way arrow with a tooltip instead of a plain grey square (#94).
 - **Longer undo:** Undo and redo go back 20 steps, including pan and zoom (#83).
 - **Layers and imports:** New layers get distinct colours, imports detect the text encoding and merge groups with the same title, and unreadable coordinate rows are flagged (#83).
 - **Downloads:** The default size is now 3×, and PNG, JPEG, TIFF, SVG and Word files record their printed size (#83).
