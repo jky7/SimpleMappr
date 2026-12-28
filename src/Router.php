@@ -88,6 +88,9 @@ class Router
     {
         $router = new RouteCollector();
 
+        foreach (['API', 'WMS', 'WFS'] as $service) {
+            $router->filter('count'.$service, function () use ($service) { $this->_countUse($service); });
+        }
         $router->filter(
             'check_role_user',
             function () {
@@ -140,7 +143,7 @@ class Router
             //headers are set in Mappr\WebServices\Api class
             $klass = $this->_klass("Mappr\WebServices\Api");
             return $klass->execute()->createOutput();
-        });
+        }, ['after' => 'countAPI']);
 
         $router->get('/apidoc', function () {
             $this->_tabRequestOnly('apidoc');
@@ -438,13 +441,13 @@ class Router
             Header::setHeader("xml");
             $klass = $this->_klass("Mappr\WebServices\Wfs");
             return $klass->makeService()->execute()->createOutput();
-        });
+        }, ['after' => 'countWFS']);
 
         $router->any('/wms', function () {
             //headers are set in Mappr\Wms class
             $klass = $this->_klass("Mappr\WebServices\Wms");
             return $klass->makeService()->execute()->createOutput();
-        });
+        }, ['after' => 'countWMS']);
 
         try {
             $dispatcher = new Dispatcher($router->getData());
@@ -503,6 +506,15 @@ class Router
     {
         $class = __NAMESPACE__ . '\\' . $klass;
         return new $class(...$params);
+    }
+
+    /**
+     * Have Apache log one answered request for usage counts: the time and the service, never who asked or for what
+     * (docker/apache.conf). error_log() would add the visitor's IP address.
+     */
+    private function _countUse(string $service): void
+    {
+        if (function_exists('apache_setenv')) { apache_setenv('SIMPLEMAPPR_USAGE', $service); }
     }
 
     /**
