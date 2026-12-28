@@ -13,7 +13,7 @@ scripts/backup "$HOME/simplemappr-recovery/before-update" \
 - The app must be running, and `--env-file` must match it.
 - The destination must not exist yet. Keep it outside the checkout.
 - The bundle is mode 0700 with 0600 files. It contains database and sign-in provider credentials, so treat it as a secret.
-- Backup tags the running image as `simplemappr-backup:sha256-…`. Keep that tag: restore needs that exact image, and rebuilding `simplemappr-runtime:local` can lose the old one. `docker image prune -a` can still remove it, and `scripts/deploy` keeps only the three newest, plus those of the running version and the one before it.
+- Backup tags the running image as `simplemappr-backup:sha256-…`. Keep that tag: restore needs that exact image, and rebuilding `simplemappr-runtime:local` can lose the old one. `docker image prune -a` can still remove it, and `scripts/deploy` keeps only the three newest, plus those of the running version, the one before it and any backup in `~/simplemappr-recovery` less than 14 days old.
 - When `scripts/deploy` removes a backup image, it also deletes the backups in `~/simplemappr-recovery` (or `SIMPLEMAPPR_BACKUPS`) that need it, with their database copy. To keep one for good, move its directory elsewhere and save its image with `docker save`.
 - The manifest records the checkout commit and whether it was dirty. This is for information only and doesn't prove which source built the image.
 

@@ -6,6 +6,7 @@ import shutil
 import stat
 import subprocess
 import tempfile
+import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -175,11 +176,29 @@ class DeployTest(unittest.TestCase):
             (recovery / name).mkdir(parents=True)
             (recovery / name / 'manifest.json').write_text('{\n  "appImageId": "sha256:%s"\n}\n' % image)
             (recovery / name / 'database.sql').write_text('data')
+            self.age(recovery / name / 'manifest.json', 15)
         (recovery / 'notes.log').write_text('mine')
         result = self.deploy(FAKE_BACKUP_TAGS=' '.join(tags), FAKE_PREVIOUS='simplemappr-detailed:%s' % self.first, FAKE_PREVIOUS_ID='sha256:' + ids[4])
         self.assertEqual(self.removed(), ['simplemappr-backup:sha256-' + ids[3], 'simplemappr-backup:sha256-' + ids[5]])
         self.assertEqual(sorted(path.name for path in recovery.iterdir()), ['notes.log', 'orphan', 'previous', 'recent'])
         self.assertIn('2 old backup images with 2 backups', result.stdout)
+
+    def age(self, path, days):
+        then = time.time() - days * 86400
+        os.utime(path, (then, then))
+
+    def test_a_backup_younger_than_two_weeks_stays_with_its_image(self):
+        self.push('two')
+        ids = [digit * 64 for digit in '12345']
+        recovery = self.tmp / 'simplemappr-recovery'
+        # One image has an old and a young backup, so it and both backups stay.
+        for name, image, days in [('young', ids[3], 13), ('shared', ids[3], 30), ('old', ids[4], 15)]:
+            (recovery / name).mkdir(parents=True)
+            (recovery / name / 'manifest.json').write_text('{"appImageId": "sha256:%s"}' % image)
+            self.age(recovery / name / 'manifest.json', days)
+        self.deploy(FAKE_BACKUP_TAGS=' '.join('sha256-' + value for value in ids))
+        self.assertEqual(self.removed(), ['simplemappr-backup:sha256-' + ids[4]])
+        self.assertEqual(sorted(path.name for path in recovery.iterdir()), ['shared', 'young'])
 
     def test_a_backup_stays_when_its_image_cannot_be_removed(self):
         self.push('two')
@@ -187,6 +206,7 @@ class DeployTest(unittest.TestCase):
         bundle = self.tmp / 'simplemappr-recovery/old'
         bundle.mkdir(parents=True)
         (bundle / 'manifest.json').write_text('{"appImageId": "sha256:%s"}' % ids[3])
+        self.age(bundle / 'manifest.json', 15)
         self.deploy(FAKE_BACKUP_TAGS=' '.join('sha256-' + value for value in ids), FAKE_IN_USE='simplemappr-backup:sha256-' + ids[3])
         self.assertTrue((bundle / 'manifest.json').exists())
 
