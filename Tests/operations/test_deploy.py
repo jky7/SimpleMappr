@@ -169,10 +169,35 @@ class DeployTest(unittest.TestCase):
         self.push('two')
         ids = [digit * 64 for digit in '123456']
         tags = ['sha256-' + ids[0], 'keep-me', 'sha256-' + ids[1], 'sha256-' + ids[2], 'sha256-' + ids[3], 'sha256-' + ids[4], 'sha256-' + ids[5]]
+        recovery = self.tmp / 'simplemappr-recovery'
+        # Two backups share the image that goes; the last one's image went earlier, without this script.
+        for name, image in {'recent': ids[0], 'old': ids[3], 'old-again': ids[3], 'previous': ids[4], 'orphan': '9' * 64}.items():
+            (recovery / name).mkdir(parents=True)
+            (recovery / name / 'manifest.json').write_text('{\n  "appImageId": "sha256:%s"\n}\n' % image)
+            (recovery / name / 'database.sql').write_text('data')
+        (recovery / 'notes.log').write_text('mine')
         result = self.deploy(FAKE_BACKUP_TAGS=' '.join(tags), FAKE_PREVIOUS='simplemappr-detailed:%s' % self.first, FAKE_PREVIOUS_ID='sha256:' + ids[4])
         self.assertEqual(self.removed(), ['simplemappr-backup:sha256-' + ids[3], 'simplemappr-backup:sha256-' + ids[5]])
-        self.assertIn('2 old backup images', result.stdout)
-        self.assertIn('scripts/restore can no longer use them', result.stdout)
+        self.assertEqual(sorted(path.name for path in recovery.iterdir()), ['notes.log', 'orphan', 'previous', 'recent'])
+        self.assertIn('2 old backup images with 2 backups', result.stdout)
+
+    def test_a_backup_stays_when_its_image_cannot_be_removed(self):
+        self.push('two')
+        ids = [digit * 64 for digit in '1234']
+        bundle = self.tmp / 'simplemappr-recovery/old'
+        bundle.mkdir(parents=True)
+        (bundle / 'manifest.json').write_text('{"appImageId": "sha256:%s"}' % ids[3])
+        self.deploy(FAKE_BACKUP_TAGS=' '.join('sha256-' + value for value in ids), FAKE_IN_USE='simplemappr-backup:sha256-' + ids[3])
+        self.assertTrue((bundle / 'manifest.json').exists())
+
+    def test_saved_env_files_go_with_their_image(self):
+        self.push('two')
+        self.state.mkdir()
+        for tag in ['aaaaaa1', 'aaaaaa4']:
+            (self.state / ('env.pre-' + tag)).write_text("SIMPLEMAPPR_IMAGE='simplemappr-detailed:%s'\n" % tag)
+        self.deploy(FAKE_TAGS='aaaaaa1 aaaaaa2 aaaaaa3 aaaaaa4')
+        self.assertTrue((self.state / 'env.pre-aaaaaa1').exists())
+        self.assertFalse((self.state / 'env.pre-aaaaaa4').exists())
 
     def test_nothing_is_cleaned_up_after_a_rollback_or_dry_run(self):
         new = self.push('two')
