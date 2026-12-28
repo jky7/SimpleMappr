@@ -24,6 +24,7 @@ Settings in `.env`:
 | `SIMPLEMAPPR_ENV` | `production` | Or `development`, `testing`. |
 | `SIMPLEMAPPR_URL` | relative URLs | Absolute base URL (no credentials) or a path. Sets links and the map watermark. Use the same hostname people type in the browser, since sign-in cookies belong to it. |
 | `SIMPLEMAPPR_ASSET_PROFILE` | `minimal-vector-v1` | See [Map data](#map-data). |
+| `SIMPLEMAPPR_NATIVE_HELPERS` | `1` | `0` builds the image without the [C helpers](development.md#c-helpers) and uses the slower PHP code. Needs a rebuild. |
 
 `scripts/check-config` validates the configuration before Apache starts and reports errors without printing secrets. `/_runtime` checks PHP and MapScript and reports the data profile. It does not check the database.
 
@@ -50,7 +51,6 @@ SIMPLEMAPPR_ASSET_CACHE="$PWD/.asset-cache" \
 Put both variables in `.env` so later starts, backups and checks use them too. If you pass them only on the command line, pass them on every command.
 
 - `fetch-assets` downloads only pinned HTTPS sources, checks every size and hash, and refuses (rather than replaces) a corrupt cached file.
-- For relief profiles (`gray-relief-v1`, `full-map-v1`), `assets-init` builds external averaged overview sidecars (`.tif.ovr`, ~250 MiB total on `full-map-v1`) alongside the installed relief GeoTIFFs so zoomed-out maps render smoothly without modifying the source files.
 - The app never downloads map data at startup. It refuses to start if the selected data is missing or corrupt.
 - Switching profiles leaves other profiles' files in place. Recreate the `assets-init` service with the new profile before your next backup, or the backup will refuse.
 - Upgrading an older greyscale-only install: fetch again first, because both relief profiles now also need the HYP archive.
@@ -130,7 +130,7 @@ A measured test peaked at 8 workers of up to ~240 MB each. Enable compression at
 Set `SIMPLEMAPPR_DETAILED_RELIEF=1` in `.env` and recreate the app to add detailed terrain to close-up views of the greyscale and colour relief layers. It switches on when the preview's scale bar ends at 200 km or less. Wider views and areas without data keep the normal overview.
 
 - The app downloads public NASA GIBS ASTER elevation tiles (up to ~38 m per pixel, land between 83°S and 83°N). Only tile numbers leave the server, never coordinates, labels or account details.
-- Tiles are cached in the disposable `relief-cache` volume (1 GiB), which is not backed up. A restored deployment downloads them again, so it needs internet access.
+- Tiles are cached in the disposable `relief-cache` volume (1 GiB), which is not backed up. A restored deployment downloads them again, so it needs internet access. After a detailed-relief render completes, a low-priority background job (`scripts/prefetch-detailed-relief`, at most one at a time) warms the surrounding 1-tile ring so nearby pans stay fast; set `SIMPLEMAPPR_RELIEF_PREFETCH=0` to disable it.
 - If tiles can't be fetched within 15 seconds, the render fails with a "temporarily unavailable" error rather than silently showing less detail.
 - Maps using detailed relief credit NASA/METI ASTER and NASA GIBS.
 - SVG output stays vector-only.

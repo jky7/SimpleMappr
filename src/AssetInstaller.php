@@ -59,4 +59,61 @@ final class AssetInstaller
         }
         return $count;
     }
+
+    /** Remove retired raster/vector overview sidecars so GDAL reads source datasets directly. */
+    public static function pruneRetiredOverviews(array $manifest, string $dataRoot, bool $check): int
+    {
+        if (($manifest['schemaVersion'] ?? null) !== 1 || !is_array($manifest['assets'] ?? null) || is_link($dataRoot) || !is_dir($dataRoot)) {
+            throw new \RuntimeException('Invalid asset manifest or destination.');
+        }
+        $removed = 0;
+        foreach ($manifest['assets'] as $asset) {
+            self::relative($asset['destination'] ?? '');
+            $destination = $dataRoot;
+            foreach (explode('/', $asset['destination']) as $segment) {
+                $destination .= '/'.$segment;
+                if (is_link($destination)) { throw new \RuntimeException('Unsafe asset directory.'); }
+            }
+            if (!is_dir($destination)) { continue; }
+            $retired = [];
+            foreach ($asset['components'] ?? [] as $component) {
+                $name = $component['name'] ?? '';
+                if (basename($name) !== $name) { continue; }
+                $lower = strtolower($name);
+                if (str_ends_with($lower, '.tif')) {
+                    $retired[] = $destination.'/'.$name.'.ovr';
+                    $retired[] = $destination.'/'.$name.'.bilin.vrt';
+                } elseif (str_ends_with($lower, '.shp')) {
+                    $stem = substr($name, 0, -4);
+                    $retired[] = $destination.'/'.$stem.'.ovr.tif';
+                    $retired[] = $destination.'/'.$stem.'.ovr.tif.ovr';
+                }
+            }
+            foreach ($retired as $path) {
+                if (is_link($path)) { throw new \RuntimeException('Retired overview cannot be a symlink: '.basename($path)); }
+                if (!is_file($path)) { continue; }
+                if ($check) { throw new \RuntimeException('Retired overview still present: '.basename($path)); }
+                if (!@unlink($path)) { throw new \RuntimeException('Cannot remove retired overview: '.basename($path)); }
+                $removed++;
+            }
+            if (!$check) {
+                foreach (array_merge(glob($destination.'/.ovr-*') ?: [], glob($destination.'/.vecovr-*') ?: []) as $staging) {
+                    if (!is_link($staging) && is_dir($staging)) { self::removeDirectory($staging); }
+                }
+            }
+        }
+        return $removed;
+    }
+
+    private static function removeDirectory(string $directory): void
+    {
+        if (is_link($directory) || !is_dir($directory)) { return; }
+        foreach (scandir($directory) ?: [] as $entry) {
+            if ($entry === '.' || $entry === '..') { continue; }
+            $path = $directory.'/'.$entry;
+            if (!is_link($path) && is_dir($path)) { self::removeDirectory($path); }
+            else { @unlink($path); }
+        }
+        @rmdir($directory);
+    }
 }

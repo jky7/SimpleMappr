@@ -110,15 +110,25 @@ abstract class Mappr
     private ?\SimpleMappr\SeamCutStore $seamCuts = null;
     protected ?\SimpleMappr\BasemapCache $basemapCache = null;
     protected bool $basemapCacheHit = false;
+    protected bool $fastRasterPreview = false;
+    protected ?string $directBasemapPng = null;
 
     /** @var \SimpleMappr\PlaceNames[] */
     private array $placeNames = [];
     protected bool $detailedReliefUsed = false;
     protected bool $detailedReliefDegraded = false;
+    protected bool $detailedReliefPending = false;
     protected ?int $detailedReliefZoom = null;
+    protected ?array $detailedReliefPlan = null;
+    /** @var string[] */
+    protected array $detailedReliefSources = [];
+    protected ?string $legendBytes = null;
+    protected ?string $scalebarBytes = null;
     /** Internal layers drawn for each relief layer the request selected, keyed by that layer's name. */
     protected array $detailedReliefLayers = [];
     protected array $renderLayers = [];
+    private ?float $resolvedBasemapWidth = null;
+    private float $activePreviewScale = 1.0;
 
     /**
      * Default extent when map first loaded
@@ -326,7 +336,6 @@ abstract class Mappr
         $this->addWKT();
         $this->addGraticules();
         $this->addCoordinates();
-        $this->_addWatermark();
         $this->_prepareOutput();
 
         return $this;
@@ -822,9 +831,26 @@ abstract class Mappr
                 $this->map_obj->drawLegend();
             }
             if (!$this->request->download) {
-                $this->map_obj->legend->status = MS_DEFAULT;
-                $this->legend = $this->map_obj->drawLegend();
-                $this->legend_url = \SimpleMappr\TemporaryImage::write($this->legend, $this->map_obj)['url'];
+                $target = $this->logicalPreviewMap();
+                $target->legend->keysizex = $keysize;
+                $target->legend->keysizey = $keysize;
+                $target->legend->keyspacingx = $keyspacing;
+                $target->legend->keyspacingy = $keyspacing;
+                $target->legend->postlabelcache = 1;
+                $target->legend->label->font = "inter";
+                $target->legend->label->encoding = "UTF-8";
+                $target->legend->label->position = 1;
+                $target->legend->label->size = $size;
+                $target->legend->label->color->setRGB(0, 0, 0);
+                $target->legend->status = MS_DEFAULT;
+                $this->legend = $target->drawLegend();
+                if (!empty($this->request->inline_preview)) {
+                    $this->legendBytes = $this->legend->getBytes();
+                    $mime = str_starts_with($this->legendBytes, "\xff\xd8") ? 'image/jpeg' : 'image/png';
+                    $this->legend_url = 'data:'.$mime.';base64,'.base64_encode($this->legendBytes);
+                } else {
+                    $this->legend_url = \SimpleMappr\TemporaryImage::write($this->legend, $target)['url'];
+                }
             }
         }
     }
@@ -853,9 +879,17 @@ abstract class Mappr
             $this->map_obj->drawScalebar();
         }
         if (!$this->request->download) {
-            $this->map_obj->scalebar->status = MS_DEFAULT;
-            $this->scale = $this->map_obj->drawScalebar();
-            $this->scalebar_url = \SimpleMappr\TemporaryImage::write($this->scale, $this->map_obj)['url'];
+            $target = $this->logicalPreviewMap();
+            \SimpleMappr\PreviewScale::configure($target);
+            $target->scalebar->status = MS_DEFAULT;
+            $this->scale = $target->drawScalebar();
+            if (!empty($this->request->inline_preview)) {
+                $this->scalebarBytes = $this->scale->getBytes();
+                $mime = str_starts_with($this->scalebarBytes, "\xff\xd8") ? 'image/jpeg' : 'image/png';
+                $this->scalebar_url = 'data:'.$mime.';base64,'.base64_encode($this->scalebarBytes);
+            } else {
+                $this->scalebar_url = \SimpleMappr\TemporaryImage::write($this->scale, $target)['url'];
+            }
         }
     }
 
@@ -1352,7 +1386,13 @@ abstract class Mappr
         }
         array_multisort($sort, SORT_ASC, $this->request->layers);
         $this->renderLayers = array_keys($this->request->layers);
-        if ($pruneBackgrounds) { $this->renderLayers = array_values($this->visibleBackgroundLayers($this->renderLayers)); }
+        if ($pruneBackgrounds) {
+            $this->renderLayers = array_values($this->visibleBackgroundLayers($this->renderLayers));
+            // Countries already strokes every continental and island coastline; omit base to avoid double-stroking coastlines.
+            if (in_array('countries', $this->renderLayers, true)) {
+                $this->renderLayers = array_values(array_diff($this->renderLayers, ['base']));
+            }
+        }
 
         $srs_projections = implode(" ", array_keys(AcceptedProjections::$projections));
 
@@ -1375,12 +1415,7 @@ abstract class Mappr
                 $layer->metadata->set("gml_geometries", "geometry");
                 $layer->type = $this->shapes[$name]['type'];
                 $layer->status = MS_ON;
-                if ($layer->type === MS_LAYER_RASTER) {
-                    $layer->addProcessing('RESAMPLE=BILINEAR');
-                    $layer->addProcessing('OVERSAMPLE_RATIO=1.2');
-                    // Pooled single-source VRTs change GDAL's overview resampling after the first draw.
-                    if (str_ends_with(strtolower($data), '.vrt')) { $layer->addProcessing('CLOSE_CONNECTION=ALWAYS'); }
-                } else { $layer->setConnectionType(MS_SHAPEFILE, ''); }
+                if ($layer->type !== MS_LAYER_RASTER) { $layer->setConnectionType(MS_SHAPEFILE, ''); }
                 $layer->data = $this->shapes[$name]['path'];
                 $layer->setProjection(self::getProjection($this->default_projection));
                 $layer->template = "template.html";
@@ -1518,7 +1553,8 @@ abstract class Mappr
             $line = new \lineObj();
 
             $point = new \pointObj();
-            $point->setXY(2, $this->map_obj->height-2);
+            $margin = (int)round(2 * $this->activePreviewScale);
+            $point->setXY($margin, $this->map_obj->height - $margin);
 
             $line->add($point);
             $shape->add($line);
@@ -1616,8 +1652,9 @@ abstract class Mappr
             $scaleView->units=str_contains(strtolower($projection),'4326')?MS_DD:MS_METERS;
             $scaleView->setSize($width ?? $scaleView->width,$height ?? $scaleView->height);
             $scaleView->setExtent(...$bounds);
-        } elseif ($this->request->download && $this->request->download_factor>1) {
+        } elseif (($this->request->download && $this->request->download_factor>1) || $this->activePreviewScale > 1.0) {
             $scaleView=$this->map_obj->cloneMap();
+            $scaleView->defresolution=72;$scaleView->resolution=72;
             $scaleView->setSize($this->image_size[0],$this->image_size[1]);$scaleView->setExtent(...$bounds);
         }
         if (\SimpleMappr\PreviewScale::kilometres($scaleView)>200) { return; }
@@ -1651,6 +1688,11 @@ abstract class Mappr
         $needGrey=(bool)array_intersect(['reliefgrey','reliefgreyalt'],$bases);
         $colour=in_array('relief',$bases,true);$imagery=in_array('blueMarble',$bases,true);
         $sources=array_merge($needGrey?['grey']:[],$colour?['colour']:[],$imagery?['landsat']:[]);
+        if (!empty($this->request->prefer_fast_relief) && !$this->request->download && !$this->allReliefTilesWarm($plan,$sources)) {
+            // Return the crisp overview immediately so interactive callers can paint first and upgrade to hi-res asynchronously.
+            $this->detailedReliefPending=true;
+            return;
+        }
         $this->detailedRelief=new \SimpleMappr\DetailedRelief();
         $paths=$this->detailedRelief->prepare($plan,$sources);
         if (in_array(null,$paths,true)) { $this->detailedReliefDegraded=true; }
@@ -1718,7 +1760,24 @@ abstract class Mappr
             $this->placeDetailLayers('blueMarble',$detail);
         }
         // Only claim (and credit) the detailed relief when something was actually drawn from it.
-        if ($this->detailedReliefLayers) { $this->detailedReliefUsed=true;$this->detailedReliefZoom=$plan['zoom']; }
+        if ($this->detailedReliefLayers) {
+            $this->detailedReliefUsed=true;
+            $this->detailedReliefZoom=$plan['zoom'];
+            $this->detailedReliefPlan=$plan;
+            $this->detailedReliefSources=$sources;
+        }
+    }
+
+    /** Fast local check whether every required detailed-relief tile for $plan/$sources is already warm on disk. */
+    private function allReliefTilesWarm(array $plan,array $sources): bool
+    {
+        if (!is_dir(\SimpleMappr\DetailedRelief::CACHE) || is_link(\SimpleMappr\DetailedRelief::CACHE)) { return false; }
+        foreach ($sources as $source) {
+            foreach (\SimpleMappr\DetailedRelief::tileNames($plan,$source) as $name) {
+                if (!\SimpleMappr\ReliefTileCache::cachedTile(\SimpleMappr\DetailedRelief::CACHE.'/'.$name,$name)) { return false; }
+            }
+        }
+        return true;
     }
 
     /** A detailed relief raster in EPSG:3857, masked to land and hidden from service capabilities. */
@@ -1749,24 +1808,27 @@ abstract class Mappr
         if (array_intersect(['reliefgrey','reliefgreyalt','relief'],array_keys($this->detailedReliefLayers))) { $datasets['detailedRelief']=DatasetCredits::DETAILED_RELIEF; }
         if (isset($this->detailedReliefLayers['blueMarble'])) { $datasets['detailedImagery']=DatasetCredits::DETAILED_IMAGERY; }
         if (!$datasets) { return; }
-        $scale=$width===null && $this->_isResize()?max(1,(int)$this->request->download_factor):1;
+        $resizeScale=$width===null && $this->_isResize()?max(1,(int)$this->request->download_factor):1;
+        $previewScale=$width===null && !$this->_isResize()?$this->activePreviewScale:1.0;
+        $layoutScale=$resizeScale*$previewScale;
         $width ??= $this->map_obj->width;$height ??= $this->map_obj->height;
-        $lines=DatasetCredits::lines($datasets,(int)floor($width/$scale));
+        $lines=DatasetCredits::lines($datasets,(int)round($width/$layoutScale));
         $embeddedScalebar=$this->request->download && ($this->request->options['scalebar'] ?? false) && $this->request->output!=='svg';
-        $reservedBottom=($embeddedScalebar?36:($this->request->watermark?12:0))*$scale;
-        $requiredHeight=(count($lines)*13+24)*$scale+$reservedBottom;
-        if ($width<160*$scale || $height<$requiredHeight) { throw new \InvalidArgumentException('Required map data credits need at least '.(160*$scale).' pixels of width and '.$requiredHeight.' pixels of height.'); }
+        $reservedBottom=($embeddedScalebar?36:($this->request->watermark?12:0))*$layoutScale;
+        $minWidth=(int)round(160*$layoutScale);
+        $requiredHeight=(int)round((count($lines)*13+24)*$layoutScale+$reservedBottom);
+        if ($width<$minWidth || $height<$requiredHeight) { throw new \InvalidArgumentException('Required map data credits need at least '.$minWidth.' pixels of width and '.$requiredHeight.' pixels of height.'); }
         foreach ($lines as $index=>$text) {
             $layer=new \layerObj($this->map_obj);
             $layer->name='dataset_credit_'.$index;
             $layer->type=MS_LAYER_POINT;$layer->status=MS_DEFAULT;$layer->transform=MS_FALSE;$layer->sizeunits=MS_PIXELS;
             $class=new \classObj($layer);$class->setText($text);
-            $label=new \labelObj();$label->font='inter';$label->encoding='UTF-8';$label->size=7.5*$scale;$label->position=MS_XY;
+            $label=new \labelObj();$label->font='inter';$label->encoding='UTF-8';$label->size=7.5*$resizeScale;$label->position=MS_XY;
             $label->color->setRGB(0,0,0);$label->force=MS_TRUE;$label->partials=MS_TRUE;
             // A translucent box instead of a halo: a stroked halo spikes on Inter's sharp corners and swamps small text.
             $label->updateFromString('LABEL STYLE GEOMTRANSFORM "labelpoly" COLOR 255 255 255 OPACITY 80 END END');
             $class->addLabel($label);
-            $point=new \pointObj();$point->setXY(8*$scale,$height-$reservedBottom-(10+(count($lines)-1-$index)*13)*$scale);
+            $point=new \pointObj();$point->setXY(8*$layoutScale,$height-$reservedBottom-(10+(count($lines)-1-$index)*13)*$layoutScale);
             $line=new \lineObj();$line->add($point);$shape=new \shapeObj(MS_SHAPE_POINT);$shape->add($line);$layer->addFeature($shape);
         }
         DatasetCredits::headers($datasets);
@@ -1828,50 +1890,6 @@ abstract class Mappr
         }
     }
 
-    /** Swap zoomed-out non-SVG ecoregions renders to the pre-rendered 4320x2160 RGBA GeoTIFF overview. */
-    private function useEcoregionsOverview(): void
-    {
-        if ($this->request->output==='svg' || !in_array('ecoregions',$this->renderLayers,true)) { return; }
-        $layer=$this->map_obj->getLayerByName('ecoregions');
-        if (!$layer || $layer->type!==MS_LAYER_POLYGON || !$layer->data) { return; }
-        $shp=is_file($layer->data)?$layer->data:$layer->data.'.shp';
-        $ovr=\SimpleMappr\VectorOverviews::overviewPath($shp);
-        if (is_link($ovr) || !is_file($ovr)) { return; }
-        $extent=$this->map_obj->extent;
-        $span=abs($extent->maxx-$extent->minx);
-        $degPerPx=($this->map_obj->units===MS_DD?$span:$span/111320.0)/max(1,$this->map_obj->width);
-        if ($degPerPx<360.0/\SimpleMappr\VectorOverviews::WIDTH) { return; }
-        while ($layer->numclasses>0) { $layer->removeClass(0); }
-        $layer->type=MS_LAYER_RASTER;
-        $layer->setConnectionType(MS_RASTER,'');
-        $layer->data=$ovr;
-        $layer->setProjection('EPSG:4326');
-        $layer->clearProcessing();
-        $layer->addProcessing('RESAMPLE=BILINEAR');
-        $layer->addProcessing('OVERSAMPLE_RATIO=1.2');
-    }
-
-    /** On unrotated EPSG:4326 views, route overview rasters through their GDAL bilinear VRTs so MapServer uses fast msDrawGDAL. */
-    private function useFastBilinearRasters(): void
-    {
-        if ($this->map_obj->units!==MS_DD || (float)$this->request->rotation!=0.0) { return; }
-        foreach ($this->renderLayers as $name) {
-            $layer=$this->map_obj->getLayerByName($name);
-            if (!$layer || $layer->type!==MS_LAYER_RASTER || $layer->status===MS_OFF || !$layer->data) { continue; }
-            if (str_ends_with(strtolower($layer->data),'.tif')) {
-                $vrt=\SimpleMappr\RasterOverviews::bilinearVrtPath($layer->data);
-                if (!is_link($vrt) && is_file($vrt)) {
-                    $layer->data=$vrt;
-                    $layer->clearProcessing();
-                    $layer->addProcessing('CLOSE_CONNECTION=ALWAYS');
-                }
-            } elseif (str_ends_with(strtolower($layer->data),'hyp-greyscale.vrt')) {
-                $layer->clearProcessing();
-                $layer->addProcessing('CLOSE_CONNECTION=ALWAYS');
-            }
-        }
-    }
-
     /** Return basemap cache key & metadata when this render can safely reuse/populate a shared RGB basemap. */
     private function basemapCacheContext(): ?array
     {
@@ -1898,8 +1916,9 @@ abstract class Mappr
             'ext'=>[sprintf('%.10F',$extent->minx),sprintf('%.10F',$extent->miny),sprintf('%.10F',$extent->maxx),sprintf('%.10F',$extent->maxy)],
             'cs'=>sprintf('%.15F',$this->map_obj->cellsize),
             'layers'=>$layers,
-            'bw'=>$hasDynamicWidth?sprintf('%.4F',$this->_determineWidth()):null,
+            'bw'=>$hasDynamicWidth?sprintf('%.4F',$this->resolvedBasemapWidth ?? $this->_determineWidth()):null,
             'res'=>(float)$this->map_obj->resolution,
+            'defres'=>(float)$this->map_obj->defresolution,
             'df'=>($this->request->download && $this->request->download_factor>1)?(int)$this->request->download_factor:1,
         ]);
         if ($key===null) { return null; }
@@ -1919,7 +1938,35 @@ abstract class Mappr
         for ($position=$layer->index;$position>0;$position--) { $this->map_obj->moveLayerUp($layer->index); }
     }
 
-    /** Render only the basemap layers into BasemapCache once and return ['png', 'hide'] on success so drawQuery() does not redraw them. */
+    /** True when this interactive preview has a continuous-tone relief background and should encode to 4:4:4 JPEG. */
+    protected function wantsFastRasterPreview(): bool
+    {
+        if (!$this->fastRasterPreview || $this->request->download || ($this->request->output ?? 'png') !== 'png') {
+            return false;
+        }
+        if (!\SimpleMappr\RenderedImage::hasPreviewEncoder()) {
+            return false;
+        }
+        return (bool)array_intersect(['relief', 'reliefalt', 'reliefgrey', 'reliefgreyalt'], $this->renderLayers);
+    }
+
+    /** True when any non-basemap layer or embedded legend/scalebar must be composited over the cached basemap. */
+    private function hasActiveOverlayLayers(array $basemapLayerNames): bool
+    {
+        if ($this->map_obj->legend->status === MS_EMBED || $this->map_obj->scalebar->status === MS_EMBED) {
+            return true;
+        }
+        $hidden = array_flip($basemapLayerNames);
+        for ($i = 0; $i < $this->map_obj->numlayers; $i++) {
+            $layer = $this->map_obj->getLayer($i);
+            if (!isset($hidden[$layer->name]) && $layer->status !== MS_OFF) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Render only the basemap layers into BasemapCache once and return ['png', 'hide', 'extent', 'image'] on success. */
     private function populateBasemapCache(array $basemap): ?array
     {
         $basemapNames=array_flip($basemap['layers']);
@@ -1946,12 +1993,13 @@ abstract class Mappr
         $raw->setOption('COMPRESSION','0');
         $this->map_obj->appendOutputFormat($raw);
         $this->map_obj->selectOutputFormat('internal_basemap_raw');
-        $drawnMinx=0.0;$drawnMaxy=0.0;$drawnCellsize=0.0;
+        $drawnMinx=0.0;$drawnMaxy=0.0;$drawnCellsize=0.0;$drawnExtent=[];
         try {
             $baseImg=$this->map_obj->draw();
             $drawnMinx=(float)$this->map_obj->extent->minx;
             $drawnMaxy=(float)$this->map_obj->extent->maxy;
             $drawnCellsize=(float)$this->map_obj->cellsize;
+            $drawnExtent=[$drawnMinx,(float)$this->map_obj->extent->miny,(float)$this->map_obj->extent->maxx,$drawnMaxy,$drawnCellsize,(float)$this->map_obj->scaledenom];
         } finally {
             $this->map_obj->selectOutputFormat($origFormat);
             // Restore raw extent fields directly (setExtent() re-runs msAdjustExtent) so drawQuery() matches direct and hit renders bit-for-bit.
@@ -1968,7 +2016,7 @@ abstract class Mappr
             'detailedReliefZoom'=>$this->detailedReliefZoom,
             'detailedReliefLayers'=>$this->detailedReliefLayers,
         ]);
-        return $stored===null?null:['png'=>$stored,'hide'=>array_keys($basemapNames)];
+        return $stored===null?null:['png'=>$stored,'hide'=>array_keys($basemapNames),'extent'=>$drawnExtent,'image'=>$baseImg];
     }
 
     /**
@@ -1979,8 +2027,11 @@ abstract class Mappr
     private function _prepareOutput()
     {
         if (isset($this->request->projection)) {
+            $this->directBasemapPng = null;
             $this->map_obj->setConfigOption('GDAL_NUM_THREADS', 'ALL_CPUS');
             $this->_reproject($this->request->projection);
+            $this->_applyDynamicLineWidths();
+            $this->_applyPreviewScale();
             $basemap = $this->basemapCacheContext();
             $cached = null;
             if ($basemap !== null && ($hit = $this->basemapCache->fetch($basemap['key'])) !== null) {
@@ -1990,17 +2041,35 @@ abstract class Mappr
                 $this->detailedReliefLayers = $hit['detailedReliefLayers'];
                 $cached = ['png' => $hit['png'], 'hide' => $basemap['layers']];
             } else {
-                $this->useEcoregionsOverview();
                 $this->wrapLambertLayers($this->renderLayers,$this->map_obj->getProjection());
-                $this->useFastBilinearRasters();
                 $this->addDetailedRelief($this->renderLayers);
-                if ($basemap !== null && !$this->detailedReliefDegraded) {
+                if ($basemap !== null && !$this->detailedReliefDegraded && !$this->detailedReliefPending) {
                     $cached = $this->populateBasemapCache($basemap);
                 }
             }
             $this->addDataCredits($this->renderLayers);
             $this->_addLegendScalebar();
+            $this->_addWatermark();
+            $this->_addBorder();
+            $fastPreview = $this->wantsFastRasterPreview();
+            // On a cold basemap miss with no overlays, reuse the raw basemap PNG already on disk and skip a redundant re-blit.
+            if ($cached !== null && !$this->basemapCacheHit && $fastPreview
+                && isset($cached['extent'], $cached['image'])
+                && !$this->hasActiveOverlayLayers($cached['hide'])
+            ) {
+                [$minx, $miny, $maxx, $maxy, $cellsize, $scaledenom] = $cached['extent'];
+                $this->map_obj->extent->minx = $minx;
+                $this->map_obj->extent->miny = $miny;
+                $this->map_obj->extent->maxx = $maxx;
+                $this->map_obj->extent->maxy = $maxy;
+                $this->map_obj->cellsize = $cellsize;
+                $this->map_obj->scaledenom = $scaledenom;
+                $this->image = $cached['image'];
+                $this->directBasemapPng = $cached['png'];
+                return;
+            }
             if ($cached !== null) {
+                unset($cached['image']);
                 foreach ($cached['hide'] as $name) {
                     $layer = $this->map_obj->getLayerByName($name);
                     if ($layer) { $layer->status = MS_OFF; }
@@ -2010,8 +2079,118 @@ abstract class Mappr
                 }
                 $this->attachCachedBasemap($cached['png']);
             }
-            $this->_addBorder();
-            $this->image = $this->map_obj->drawQuery();
+            if ($fastPreview) {
+                // Skip slow PNG zlib compression when the streaming C encoder will immediately produce 4:4:4 JPEG.
+                $origFormat = $this->map_obj->outputformat->name;
+                $this->map_obj->removeOutputFormat('internal_preview_raw');
+                $raw = new \outputFormatObj('AGG/PNG', 'internal_preview_raw');
+                $raw->imagemode = MS_IMAGEMODE_RGB;
+                $raw->setOption('INTERLACE', 'OFF');
+                $raw->setOption('COMPRESSION', '0');
+                $this->map_obj->appendOutputFormat($raw);
+                $this->map_obj->selectOutputFormat('internal_preview_raw');
+                try {
+                    $this->image = $this->map_obj->drawQuery();
+                } finally {
+                    $this->map_obj->selectOutputFormat($origFormat);
+                }
+            } else {
+                $this->image = $this->map_obj->drawQuery();
+            }
+        }
+    }
+
+    /** Compute the effective native-DPR preview scale (1.0 for downloads, non-raster outputs, or 1x displays). */
+    private function previewScale(): float
+    {
+        if ($this->_isResize() || !in_array($this->request->output ?? 'png', ['png', 'pnga', 'jpg'], true)) {
+            return 1.0;
+        }
+        $requested = round((float)($this->request->preview_scale ?? 1.0), 2);
+        if (!is_finite($requested) || $requested <= 1.005) { return 1.0; }
+        $w = max(2.0, (float)$this->map_obj->width);
+        $h = max(2.0, (float)$this->map_obj->height);
+        $cap = min(2.0, $requested, 5000.0 / $w, 5000.0 / $h, sqrt(4000000.0 / ($w * $h)));
+        $scale = floor($cap * 100.0) / 100.0;
+        return $scale > 1.005 ? $scale : 1.0;
+    }
+
+    /** Render interactive HiDPI previews at native device pixels using MapServer resolution scaling. */
+    private function _applyPreviewScale(): void
+    {
+        $scale = $this->previewScale();
+        $this->activePreviewScale = $scale;
+        if ($scale <= 1.0) { return; }
+        $scaledW = max(2, (int)round($this->map_obj->width * $scale));
+        $scaledH = max(2, (int)round($this->map_obj->height * $scale));
+        $e = $this->map_obj->extent;
+        $hasPad = $this->request->projection === $this->request->projection_map
+            && ($this->ox_pad != 0 || $this->oy_pad != 0);
+        // _setPan() calls zoompoint(), which already expands extent by 1x ox_pad/oy_pad; undo 1x pad before recomputing for scaled size.
+        $panned = $hasPad && !empty($this->request->pan);
+        $minx = $e->minx + ($panned ? $this->ox_pad : 0.0);
+        $miny = $e->miny + ($panned ? $this->oy_pad : 0.0);
+        $maxx = $e->maxx - ($panned ? $this->ox_pad : 0.0);
+        $maxy = $e->maxy - ($panned ? $this->oy_pad : 0.0);
+        $this->map_obj->defresolution = 72;
+        $this->map_obj->resolution = 72.0 * $scale;
+        $this->map_obj->setSize($scaledW, $scaledH);
+        if ($hasPad) {
+            $cellsize = max(($maxx - $minx) / ($scaledW - 1), ($maxy - $miny) / ($scaledH - 1));
+            if ($cellsize > 0) {
+                $this->ox_pad = max((($scaledW - 1) - ($maxx - $minx) / $cellsize) / 2, 0) * $cellsize;
+                $this->oy_pad = max((($scaledH - 1) - ($maxy - $miny) / $cellsize) / 2, 0) * $cellsize;
+            }
+        }
+        $this->map_obj->setExtent($minx, $miny, $maxx, $maxy);
+    }
+
+    /** Return a map clone at logical 1x dimensions and 72 dpi so preview legends/scalebars stay unscaled across DPRs. */
+    private function logicalPreviewMap(): \mapObj
+    {
+        if ($this->activePreviewScale <= 1.0) { return $this->map_obj; }
+        $view = $this->map_obj->cloneMap();
+        $view->defresolution = 72;
+        $view->resolution = 72;
+        $view->setSize($this->image_size[0], $this->image_size[1]);
+        $e = $this->map_obj->extent;
+        $view->setExtent($e->minx, $e->miny, $e->maxx, $e->maxy);
+        return $view;
+    }
+
+    /** Taper basemap dynamic_width strokes smoothly on zoomed-out views so dense 1:10m outlines stay crisp. */
+    private function _applyDynamicLineWidths(): void
+    {
+        $base = (float)$this->_determineWidth();
+        $renderFactor = $this->_isResize() ? max(1, (int)$this->request->download_factor) : 1;
+        $logicalW = max(2.0, $this->map_obj->width / $renderFactor);
+        $logicalH = max(2.0, $this->map_obj->height / $renderFactor);
+        $e = $this->map_obj->extent;
+        $cs = max(abs($e->maxx - $e->minx) / ($logicalW - 1.0), abs($e->maxy - $e->miny) / ($logicalH - 1.0));
+        $width = $base;
+        if (is_finite($cs) && $cs > 0.0) {
+            $kmPerPx = $this->map_obj->units === MS_DD ? $cs * 111.32 : $cs / 1000.0;
+            if ($kmPerPx > 3.0) {
+                // 1.00 at <= 3 km/px (regional/local) smoothly down to 0.62 at >= 45 km/px (global 900x450 -> 0.775 px at default 1.25).
+                $t = min(1.0, log($kmPerPx / 3.0) / log(45.0 / 3.0));
+                $scaleMult = ($this->_isResize() && $renderFactor > 1 && !empty($this->request->options['scalelinethickness']))
+                    ? $renderFactor / 2.0 : 1.0;
+                $width = max(0.35 * $scaleMult, $base * (1.0 - 0.38 * $t));
+            }
+        }
+        $this->resolvedBasemapWidth = $width;
+        for ($i = 0; $i < $this->map_obj->numlayers; $i++) {
+            $layer = $this->map_obj->getLayer($i);
+            $name = $layer->name;
+            $isBasemapLine = !empty($this->shapes[$name]['dynamic_width']);
+            $isOverlayBorder = str_starts_with($name, 'query_layer_') || str_starts_with($name, 'wkt_layer_');
+            if ((!$isBasemapLine && !$isOverlayBorder) || $layer->numclasses < 1) { continue; }
+            $class = $layer->getClass(0);
+            if (!$class || $class->numstyles < 1) { continue; }
+            $style = $class->getStyle(0);
+            if ($isBasemapLine || $style->outlinecolor->red >= 0) {
+                $style->width = $width;
+            }
         }
     }
 

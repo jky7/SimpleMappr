@@ -40,7 +40,7 @@ li.map-extras{float:right !important;}
 #mapEmbed h2{font-size:0.9em;}
 #mapSave p, #mapExport p, #mapEmbed p{font-size:0.8em;margin:5px 0px;}
 #mapSave input, #mapExport input, #mapEmbed input{font-size:1em;}
-.ui-dialog-title-mapSave .ui-dialog-title:before{background-position:-240px -284px;}
+.ui-dialog-title-mapSave .ui-dialog-title:before,.ui-dialog-title-mapper-message-replace .ui-dialog-title:before{background-position:-240px -284px;}
 .ui-dialog-title-mapEmbed .ui-dialog-title:before{background-position:-220px -284px;}
 .ui-dialog-title-mapExport .ui-dialog-title:before{background-position:-160px -284px;}
 .ui-dialog-title-badFile .ui-dialog-title:before{background-position:-240px -264px;}
@@ -90,9 +90,9 @@ button[disabled], button[disabled]:hover, button[disabled]:active{color:#666 !im
 .submit{text-align:left;margin-top:15px;margin-left:20px;}
 .header{border-bottom:1px solid #aaa;width:50%;margin-top:20px;}
 .header h2{border-bottom:2px solid #bbb;margin:0px;padding:3px 0px;width:13em;font-size:1em;}
-#map-preview{padding:1em 0.3em;background-color:#fff;height:510px;}
+#map-preview{padding:1em 0.3em;background-color:#fff;min-height:510px;}
 #map-preview p{font-size:0.75em;}
-#mapWrapper{position:relative;height:455px;width:100%;}
+#mapWrapper{position:relative;min-height:455px;width:100%;}
 #mapWrapper h2{font-size:0.75em;margin:10px 0 5px;padding:0;}
 #actionsBar{margin:0;padding:0;position:absolute;top:0;left:0;width:910px;outline-style:none;outline-width:medium;font-weight:normal;height:1.4em;}
 #actionsBar a{text-decoration:none;}
@@ -129,9 +129,10 @@ button[disabled], button[disabled]:hover, button[disabled]:active{color:#666 !im
 #jcrop-dimension-h{margin-left:2px;text-align:left;}
 #map{position:absolute;top:40px;left:0;width:900px;}
 #mapImage{position:relative;}
-#mapOutput{height:450px;}
+#mapOutput{height:var(--map-height,450px);}
 #mapOutputImage{background-color:#fff;cursor:grab;transform-origin:0 0;}
-#mapOutput.mapper-panned{overflow:hidden;background-color:#fff;}
+#mapOutput.mapper-panned{position:relative;overflow:hidden;background-color:#fff;}
+#mapOutput.mapper-panned>.previous-view{position:absolute;left:0;top:0;max-width:none;transform-origin:0 0;pointer-events:none;}
 #mapOutput.mapper-panning #mapOutputImage{cursor:grabbing;user-select:none;}
 #mapControls{position:absolute;width:60px;height:60px;background-color:transparent;z-index:4;top:5px;left:5px;}
 #mapControls .controls{position:absolute;}

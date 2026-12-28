@@ -14,7 +14,7 @@ async function load(names){
 }
 // The page's configuration, in the server's own order.
 globalThis.document={getElementById:()=>({textContent:JSON.stringify({layers:{countries:'',stateprovinces:'',lakesOutline:'',lakes:'',rivers:'',oceans:'',relief:''},labels:{lakenames:'',countrynames:''},language:'en',locale:'en_US',locales:[],projections:[]})})};
-const [{readRow,readTable,suggestFix},doc,{fr},{withPrintedSize},regions,{COLORS,nextColor,swatches},{isZip,readWorkbook}]=await Promise.all([load(['coords']),load(['document']),load(['fr']),load(['filemeta']),load(['regions']),load(['colors']),load(['xlsx'])]);
+const [{readRow,readTable,suggestFix},doc,api,{fr},{withPrintedSize},regions,{COLORS,nextColor,swatches},geo,render,{isZip,readWorkbook}]=await Promise.all([load(['coords']),load(['document']),load(['api']),load(['fr']),load(['filemeta']),load(['regions']),load(['colors']),load(['geo']),load(['render']),load(['xlsx'])]);
 const dom=new JSDOM('',{url:'http://localhost',runScripts:'outside-only'});dom.window.eval(await readFile(path.join(root,'public/javascript/map-document.js'),'utf8'));
 const normalize=source=>JSON.parse(JSON.stringify(dom.window.SimpleMapprDocument.normalize(source)));test.after(()=>dom.window.close());
 
@@ -124,11 +124,22 @@ test('a preview asks for what is switched on and never for the crop',()=>{
  const d={...doc.blankDoc(),on:{countries:true,rivers:false},crop:'10,10,200,100',points:[doc.newPoints({title:'a',data:'1, 2\n3, 4'})]},form=doc.previewForm(d);
  assert.ok(form.get('layers[countries]'));assert.equal(form.get('layers[rivers]'),null,'the server turns on every layer key it receives');
  assert.equal(form.get('output'),'png');
- assert.equal(doc.previewForm({...d,on:{countries:true,relief:true}}).get('output'),'jpg','relief previews use fast JPEG');
+ assert.equal(doc.previewForm({...d,on:{countries:true,relief:true}}).get('output'),'png','relief previews stay lossless PNG');
  assert.equal(doc.downloadForm({...d,on:{countries:true,relief:true}},{filetype:'png',factor:3,name:'x'}).get('output'),'png','PNG downloads stay lossless');
  assert.ok(!form.get('bbox_rubberband'),'the server would zoom to it');assert.equal(form.get('coords[0][data]'),'1, 2\r\n3, 4');
  assert.equal(doc.downloadForm(d,{filetype:'png',factor:3,name:'x'}).get('bbox_rubberband'),'10,10,200,100');
  assert.equal(doc.downloadForm(d,{filetype:'docx',factor:3,name:'x'}).get('print_width'),'36.73','a cropped figure prints at the width of the crop');
+});
+test('previewScale stays 1 on 1x screens and caps native HiDPI scale within server limits',()=>{
+ assert.equal(api.previewScale(900,450,1),1);
+ assert.equal(api.previewScale(900,450,1.005),1);
+ assert.equal(api.previewScale(1715,1010,1.111),1.11);
+ assert.equal(api.previewScale(900,450,2),2);
+ assert.equal(api.previewScale(900,450,3),2,'capped at 2x');
+ const fullHdRetina=api.previewScale(1920,1080,2);
+ assert.equal(fullHdRetina,1.38,'2x full-screen stays within the 4 MP preview pixel budget');
+ assert.ok(Math.round(1920*fullHdRetina)*Math.round(1080*fullHdRetina)<=4000000);
+ assert.equal(api.previewScale(3840,2160,2),1,'already above 4 MP stays 1x');
 });
 test('layers are sent in the order of the classic checkboxes, which decides what is drawn on top',()=>{
  const d={...doc.blankDoc(),on:{relief:true,grid:true,countrynames:true,lakenames:true,rivers:true,countries:true,retired:true}},sent=[...doc.previewForm(d).keys()].filter(k=>k.startsWith('layers'));
@@ -153,4 +164,172 @@ test('every string has a French translation and none is left over',async()=>{
  }
  assert.deepEqual([...used].filter(s=>!(s in fr)),[]);assert.deepEqual(Object.keys(fr).filter(s=>!used.has(s)),[]);
  for(const [en,text] of Object.entries(fr))assert.deepEqual((text.match(/\{\w+\}/g)??[]).sort(),(en.match(/\{\w+\}/g)??[]).sort(),en);
+});
+test('recent viewport cache retains panned frames, clears on edits, and orders backdrops cleanly',()=>{
+ const base=doc.blankDoc(),pic=(src,bbox,w=1000,h=500,extra={})=>({src,w,h,frame:{w,h,bbox,projection:'epsg:4326',origin:'',rotation:0,...extra.frame},interim:extra.interim,scale:extra.scale});
+ const keyA=render.styleKey(doc.previewForm({...base,bbox:'-100,-20,0,30',width:1920,height:1080}));
+ const keyB=render.styleKey(doc.previewForm({...base,bbox:'-40,-10,60,40',width:1920,height:1080}));
+ assert.equal(keyA,keyB,'panning and zooming at the same size keep the same style key');
+ assert.notEqual(keyA,render.styleKey(doc.previewForm({...base,bbox:'-100,-20,0,30',width:1920,height:1080}),1.5),'DPR scale changes invalidate the cache');
+ assert.notEqual(keyA,render.styleKey(doc.previewForm({...base,bbox:'-100,-20,0,30',width:900,height:450})),'changing map size invalidates the cache');
+ assert.notEqual(keyA,render.styleKey(doc.previewForm({...base,on:{countries:true,relief:true}})),'layer changes invalidate the cache');
+ assert.notEqual(keyA,render.styleKey(doc.previewForm({...base,rotation:15})),'rotation invalidates the cache');
+ assert.notEqual(keyA,render.styleKey(doc.previewForm({...base,points:[doc.newPoints({title:'a',data:'45, -73'})]})),'point edits invalidate the cache');
+
+ // Panning A -> B -> C keeps A and B without revoking them; Pass 2 hi-res drops Pass 1 interim.
+ const a=pic('blob:a','-100,-25,0,25'),bInterim=pic('blob:b-fast','-50,-25,50,25',1000,500,{interim:true}),b=pic('blob:b','-50,-25,50,25'),c=pic('blob:c','0,-25,100,25');
+ let state=render.rememberFrame([],a,bInterim,true);
+ assert.deepEqual(state.recent.map(p=>p.src),['blob:a']);assert.deepEqual(state.evicted,[]);
+ state=render.rememberFrame(state.recent,bInterim,b,true);
+ assert.deepEqual(state.recent.map(p=>p.src),['blob:a']);assert.deepEqual(state.evicted,['blob:b-fast']);
+ state=render.rememberFrame(state.recent,b,c,true);
+ assert.deepEqual(state.recent.map(p=>p.src),['blob:a','blob:b']);assert.deepEqual(state.evicted,[]);
+
+ // Tiny jiggle near A supersedes the older near-duplicate instead of filling extra slots.
+ const aNear=pic('blob:a2','-99,-25,1,25');
+ state=render.rememberFrame(state.recent,aNear,c,true);
+ assert.deepEqual(state.recent.map(p=>p.src),['blob:b','blob:a2']);assert.deepEqual(state.evicted,['blob:a']);
+
+ // Style change clears and evicts every cached frame plus the replaced current picture.
+ const cleared=render.rememberFrame(state.recent,c,pic('blob:new','-100,-25,0,25'),false);
+ assert.deepEqual(cleared.recent,[]);assert.deepEqual(cleared.evicted,['blob:b','blob:a2','blob:c']);
+
+ // Pixel budget trims large 4K frames and HiDPI frames by decoded device pixels while keeping at least one previous frame.
+ let big=[];
+ for(let i=0;i<5;i++)big=render.rememberFrame(big,pic(`blob:4k-${i}`,`${-160+i*30},-20,${-100+i*30},20`,3840,2160),pic(`blob:4k-cur-${i}`,`${-130+i*30},-20,${-70+i*30},20`,3840,2160),true).recent;
+ assert.ok(big.length>=1&&big.length<=3,'4K frames stay within the pixel budget');
+ assert.equal(big.at(-1).src,'blob:4k-4');
+ let hidpi=[];
+ for(let i=0;i<5;i++)hidpi=render.rememberFrame(hidpi,pic(`blob:hi-${i}`,`${-160+i*30},-20,${-100+i*30},20`,1920,1080,{scale:2}),pic(`blob:hi-cur-${i}`,`${-130+i*30},-20,${-70+i*30},20`,1920,1080,{scale:2}),true).recent;
+ assert.ok(hidpi.length>=1&&hidpi.length<=3,'2x HiDPI frames stay within the decoded pixel budget');
+
+ // Visibility culls off-screen and mismatched-projection frames, and orders coarsest -> finer -> same-scale (completed over interim).
+ const view={w:1000,h:500,bbox:'-50,-25,50,25',projection:'epsg:4326',origin:'',rotation:0},m=geo.mapping(view);
+ // Panning back over a frame panned 500 px to the left places it at exact (-500, 0) with k = 1.
+ const leftBbox=geo.panned(view,500,0);
+ const pool=[
+  pic('blob:off','100,-25,180,25'),
+  pic('blob:proj','-50,-25,50,25',1000,500,{frame:{projection:'epsg:54030'}}),
+  pic('blob:fine','-25,-12.5,25,12.5'),
+  pic('blob:same-old',leftBbox),
+  pic('blob:coarse','-150,-75,150,75'),
+  pic('blob:same-interim','-60,-25,40,25',1000,500,{interim:true}),
+  pic('blob:same-new','-20,-25,80,25'),
+ ];
+ const shown=render.visibleRecent(pool,view,m);
+ assert.deepEqual(shown.map(x=>x.p.src),['blob:coarse','blob:fine','blob:same-interim','blob:same-old','blob:same-new']);
+ const placedA=shown.find(x=>x.p.src==='blob:same-old');
+ assert.equal(placedA.at.k,1);assert.equal(placedA.at.left,-500);assert.equal(placedA.at.top,0);
+});
+
+test('both editors use the same bounds for a zoom around a pointer and a drag',async()=>{
+ const {transformed}=await load(['pictures']);
+ for(const rotation of [0,35]){
+  const f={w:900,h:450,bbox:'-120,10,-70,35',projection:'epsg:4326',origin:'',rotation},half=rotation?0:.5;
+  assert.equal(transformed(f,-120,-60,1.4),geo.zoomed(f,1.4,300-half,150-half));
+  assert.equal(transformed(f,120,20,1),geo.panned(f,120,20));
+ }
+});
+test('shared import detects spreadsheet encodings and appends to matching layers without recolouring',async()=>{
+ const {decodeText,joinGroups}=await load(['shared']);
+ assert.equal(decodeText(Uint8Array.of(0xff,0xfe,65,0)),'A');
+ assert.equal(decodeText(Uint8Array.of(0xfe,0xff,0,65)),'A');
+ assert.equal(decodeText(Uint8Array.of(0xe9)),'é');
+ const original={title:'Wolf',data:'1,2',color:'255 0 0'};
+ const result=joinGroups([original],[{title:'Wolf',data:'3,4'},{title:'Fox',data:'5,6'}],x=>x,'points');
+ assert.deepEqual(result[0],{...original,data:'1,2\n3,4'});
+ assert.equal(original.data,'1,2');assert.notEqual(result[1].color,original.color);
+});
+
+test('Beta full screen keeps document figure size in shared storage and restores full screen on reload, undo, and handoff',async()=>{
+ const win=new JSDOM('',{url:'http://localhost',runScripts:'outside-only'}).window;
+ win.eval(await readFile(path.join(root,'public/javascript/map-document.js'),'utf8'));
+ win.eval(await readFile(path.join(root,'public/javascript/editor-storage.js'),'utf8'));
+ Object.defineProperty(win,'innerWidth',{value:1733,configurable:true});
+ Object.defineProperty(win,'innerHeight',{value:1029,configurable:true});
+ const prev={window:globalThis.window,localStorage:globalThis.localStorage,sessionStorage:globalThis.sessionStorage,addEventListener:globalThis.addEventListener,Blob:globalThis.Blob};
+ Object.assign(globalThis,{window:win,localStorage:win.localStorage,sessionStorage:win.sessionStorage,addEventListener:win.addEventListener.bind(win),Blob:win.Blob});
+ try{
+  const mod=await load(['store','persist','config']);
+  mod.startStorage();
+  mod.act().set({room:{w:1733,h:1029}});
+  mod.fillWindow();
+  assert.equal(mod.isFull(mod.act()),true);
+  assert.deepEqual([mod.act().doc.width,mod.act().doc.height],[1733,1029]);
+  mod.keep();
+  const shared=win.SimpleMapprStorage.current();
+  assert.deepEqual([shared.width,shared.height],[900,450],'shared document keeps figure size rather than raw full-screen window dimensions');
+  assert.deepEqual(JSON.parse(win.localStorage.getItem('simplemappr.canvas.screen')),{w:900,h:450});
+
+  // Reloading Beta synchronously re-enters full screen for the current window.
+  mod.useStore.setState({doc:doc.blankDoc(),past:[],future:[]});
+  mod.startStorage();
+  assert.equal(mod.isFull(mod.act()),true);
+  assert.deepEqual([mod.act().doc.width,mod.act().doc.height],[1733,1029]);
+
+  // Choosing an explicit figure size exits full screen, strips full-screen dims from past timeline entries, and Undo restores full screen cleanly.
+  mod.setSize(1314,740);
+  mod.keep();
+  assert.equal(mod.isFull(mod.act()),false);
+  assert.equal(win.localStorage.getItem('simplemappr.canvas.screen'),'');
+  assert.deepEqual([win.SimpleMapprStorage.current().width,win.SimpleMapprStorage.current().height],[1314,740]);
+  for(const pastDoc of win.SimpleMapprStorage.timeline().past)assert.notEqual(pastDoc.width,1733,'past timeline entries must not leak raw full-screen pixels');
+  mod.act().undo();
+  assert.equal(mod.isFull(mod.act()),true,'undo back to a full-screen snapshot restores full-screen state');
+  mod.keep();
+  assert.deepEqual([win.SimpleMapprStorage.current().width,win.SimpleMapprStorage.current().height],[900,450]);
+  assert.deepEqual(JSON.parse(win.localStorage.getItem('simplemappr.canvas.screen')),{w:900,h:450});
+
+  // Sign-in handOff strips raw window pixels and survives a window resize across the login redirect.
+  mod.handOff();
+  const handed=JSON.parse(win.sessionStorage.getItem('simplemappr.canvas.handoff'));
+  assert.deepEqual([handed.width,handed.height],[900,450]);
+  Object.defineProperty(win,'innerWidth',{value:1600,configurable:true});
+  Object.defineProperty(win,'innerHeight',{value:950,configurable:true});
+  mod.config.user='tester';
+  mod.useStore.setState({doc:doc.blankDoc(),past:[],future:[]});
+  mod.startStorage();
+  assert.equal(mod.isFull(mod.act()),true);
+  assert.deepEqual([mod.act().doc.width,mod.act().doc.height],[1600,950]);
+  assert.deepEqual(mod.act().doc.full,{width:900,height:450});
+
+  // Legacy "WxH" screen entry migrates cleanly in Beta too.
+  mod.config.user=null;
+  win.SimpleMapprStorage.current({schema_version:1,width:1733,height:1029,layers:{countries:'on'},options:{}});
+  win.localStorage.setItem('simplemappr.canvas.screen','1733x1029');
+  mod.useStore.setState({doc:doc.blankDoc(),past:[],future:[]});
+  mod.startStorage();
+  assert.equal(mod.isFull(mod.act()),true);
+  assert.deepEqual([mod.act().doc.width,mod.act().doc.height],[1600,950]);
+  assert.deepEqual(mod.act().doc.full,{width:900,height:450});
+ }finally{
+  Object.assign(globalThis,prev);win.close();
+ }
+});
+test('Beta updates the opened map only from the document it was opened as',async()=>{
+ const win=new JSDOM('',{url:'http://localhost',runScripts:'outside-only'}).window;
+ win.eval(await readFile(path.join(root,'public/javascript/map-document.js'),'utf8'));
+ win.eval(await readFile(path.join(root,'public/javascript/editor-storage.js'),'utf8'));
+ const prev={window:globalThis.window,localStorage:globalThis.localStorage,sessionStorage:globalThis.sessionStorage,addEventListener:globalThis.addEventListener};
+ Object.assign(globalThis,{window:win,localStorage:win.localStorage,sessionStorage:win.sessionStorage,addEventListener:win.addEventListener.bind(win)});
+ try{
+  const mod=await load(['store','persist','config']),{act,useStore}=mod,sites=()=>({...doc.blankDoc(),title:'Sites'}),link={mid:7,title:'Sites',share:null};
+  mod.config.user=mod.config.user||{username:'owner'};mod.startStorage();
+  useStore.setState({doc:sites(),past:[],future:[],saved:null});
+  act().load(sites(),link);act().edit(()=>({title:'Renamed'}));act().edit(()=>({width:500}));act().undo();act().undo();
+  assert.equal(act().saved.mid,7,'undoing edits keeps the opened map');
+  act().undo();assert.equal(act().doc.title,'Sites');assert.equal(act().saved,null,'undo past opening forgets it, even with the same title');
+
+  act().load(sites(),link);mod.keep();
+  const reload=()=>{useStore.setState({doc:doc.blankDoc(),past:[],future:[],saved:null});mod.startStorage();return act().saved;};
+  assert.equal(reload()?.mid,7,'a reload keeps the opened map');
+  // Restored history can hold other documents. Saving one of them must not link its neighbours.
+  act().load({...doc.blankDoc(),title:'Other'});act().load(sites());act().edit(()=>({width:500}));mod.keep();reload();
+  act().undo();useStore.setState({saved:link});act().edit(()=>({width:510}));act().undo();assert.equal(act().saved?.mid,7);
+  act().undo();assert.equal(act().saved,null);
+  act().load(sites(),link);mod.keep();
+  // The classic editor starts another map with the same title in the shared browser copy.
+  win.SimpleMapprStorage.current({...win.SimpleMapprStorage.current(),width:640});
+  assert.equal(reload(),null,'a copy written by the classic editor is another document');
+ }finally{Object.assign(globalThis,prev);win.close();}
 });

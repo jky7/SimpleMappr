@@ -40,7 +40,7 @@ for(const name of (process.env.SIMPLEMAPPR_BROWSERS||'chromium,firefox').split('
   const page=await context.newPage();page.setDefaultTimeout(20000);page.on('pageerror',error=>receipt.pageErrors.push(error.message));
   await page.goto(site+(editor==='canvas'?'/beta':'/'));
   if(editor==='canvas')await page.locator('#figure[data-ready=true] img.picture').waitFor();
-  else if(stored)await page.waitForFunction(()=>/preview-|_preview/.test(document.querySelector('#mapOutputImage').getAttribute('src'))&&document.querySelector('#mapOutput').getAttribute('aria-busy')!=='true');
+  else if(stored)await page.waitForFunction(()=>/^blob:/.test(document.querySelector('#mapOutputImage').getAttribute('src'))&&document.querySelector('#mapOutput').getAttribute('aria-busy')!=='true');
   return page;
  }
  async function saved(page,button){
@@ -66,8 +66,9 @@ for(const name of (process.env.SIMPLEMAPPR_BROWSERS||'chromium,firefox').split('
    await classic.locator('a.toolsDownload').click();await canvas.keyboard.press('Control+d');
    const files=await Promise.all([saved(classic,classic.getByRole('dialog',{name:'Download',exact:true}).getByRole('button',{name:'Download',exact:true})),saved(canvas,canvas.locator('.ex-go'))]);
    if(stored.download_filetype==='png')expect(await pixels(canvas,'data:image/png;base64,'+files[1].toString('base64'))).toEqual(await pixels(classic,'data:image/png;base64,'+files[0].toString('base64')));
-   else{ // Only the printed size on the outer element differs.
-    const plain=file=>file.toString('utf8').replace(/<svg\b[^>]*>/,tag=>tag.replace(/\s(?:width|height)="[^"]*"/g,''));expect(plain(files[1])).toBe(plain(files[0]));expect(files[1].toString('utf8')).toMatch(/<svg\b[^>]*\swidth="[\d.]+mm"/);
+   else{
+    expect(files[1].toString('utf8')).toEqual(files[0].toString('utf8'));
+    expect(files[1].toString('utf8')).toMatch(/<svg\b[^>]*\swidth="[\d.]+mm"/);
    }
    await classic.context().close();await canvas.context().close();return {picture:seen[0][0]};
   });
@@ -83,11 +84,10 @@ for(const name of (process.env.SIMPLEMAPPR_BROWSERS||'chromium,firefox').split('
     await classic.waitForFunction(old=>{const image=document.querySelector('#mapOutputImage');return image.getAttribute('src')!==old&&image.complete&&document.querySelector('#mapOutput').getAttribute('aria-busy')!=='true';},old);
     await canvas.locator('input[type=file]').first().setInputFiles(file);await expect.poll(async()=>(await pixels(canvas,'img.picture')).hash).not.toBe(empty);
     await expect.poll(()=>read(canvas)).not.toBeNull();const [there,here]=[await read(classic),await read(canvas)];expect(places(here)).toEqual(places(there));
-    // The canvas editor gives every new layer its own colour, the classic one a fixed colour. With the same colours the maps match.
+    expect(there).toEqual(here);
     if(name==='old-mac.csv')expect(here).toEqual([[['Wolf',2,'0 0 0'],['Fox',1,'214 40 40']],[]]);
-    else{expect(here[1].map(row=>row[2])).toEqual(['66 133 214','225 105 30']);expect(there[1].map(row=>row[2])).toEqual(['150 150 150','150 150 150']);expect((await pixels(classic,'#mapOutputImage')).hash).not.toBe(empty);}
-    const same=await visit('classic',await canvas.evaluate(()=>JSON.parse(localStorage.getItem('simplemappr.editor.v1.guest')).current));
-    await expect.poll(()=>pixels(canvas,'img.picture')).toEqual(await pixels(same,'#mapOutputImage'));await same.context().close();
+    else{expect(here[1].map(row=>row[2])).toEqual(['66 133 214','225 105 30']);expect((await pixels(classic,'#mapOutputImage')).hash).not.toBe(empty);}
+    await expect.poll(()=>pixels(canvas,'img.picture')).toEqual(await pixels(classic,'#mapOutputImage'));
     await classic.context().close();await canvas.context().close();
    }
    return {};
@@ -109,7 +109,16 @@ for(const name of (process.env.SIMPLEMAPPR_BROWSERS||'chromium,firefox').split('
    // A canvas tab nobody touches must not write its older copy over newer work when it closes.
    const idle=await first.context().newPage();await idle.goto(site+'/beta');await idle.locator('#figure[data-ready=true] img.picture').waitFor();
    await first.goto(site+'/');await first.waitForFunction(()=>document.querySelector('[name="coords[0][title]"]').value==='Renamed');await first.locator('a[href="#map-regions"]').click();
-   await expect(first.locator('[name="regions[0][color]"]')).toHaveValue('150 150 150');await expect(first.locator('[name="regions[0][border]"]')).toBeChecked();
+   await expect(first.locator('#mapOutput')).toHaveAttribute('aria-busy','false');
+   await first.locator('a[href="#map-preview"]').click();
+   await first.locator('a.toolsUndo').click();
+   await expect(first.locator('[name="coords[0][title]"]')).toHaveValue('Shared');
+   await first.goto(site+'/beta');await first.locator('#figure[data-ready=true] img.picture').waitFor();
+   await first.keyboard.press('Control+y');await expect(first.getByLabel('Legend text')).toHaveValue('Renamed');
+   await expect.poll(async()=>(await store()).coords[0].title).toBe('Renamed');
+   await first.goto(site+'/');await expect(first.locator('#mapOutput')).toHaveAttribute('aria-busy','false');
+   await first.locator('a[href="#map-regions"]').click();
+   await expect(first.locator('[name="regions[0][color]"]')).toHaveValue('253 180 98');await expect(first.locator('[name="regions[0][border]"]')).toBeChecked();
    await first.locator('[name="regions[0][title]"]').fill('Home');await first.locator('[name="regions[0][data]"]').fill('Canada');await first.keyboard.press('Escape');
    const again=first.waitForResponse(response=>new URL(response.url()).pathname.endsWith('/application.json'));await first.locator('#map-regions button.submitForm').click();await again;await expect.poll(async()=>(await store()).regions[0].data).toBe('Canada');
    await idle.goto('about:blank');await idle.close();expect((await store()).regions[0].data).toBe('Canada');await first.context().close();
@@ -162,12 +171,72 @@ for(const name of (process.env.SIMPLEMAPPR_BROWSERS||'chromium,firefox').split('
    await page.getByRole('button',{name:'Dark mode'}).click();await expect.poll(desk).toBe(night);await page.context().close();
   });
   await check('full screen',async()=>{
-   const page=await visit('canvas',document(maps[2],'png')),before=await pixels(page,'img.picture'),size=label=>page.getByRole('radio',{name:label}),fills=async(width,height)=>{await expect.poll(()=>page.evaluate(()=>{const image=document.querySelector('img.picture');return `${image.naturalWidth}x${image.naturalHeight}`;})).toBe(`${width}x${height}`);await page.locator('#figure[data-ready=true] img.picture').waitFor();expect(await page.locator('#figure').boundingBox()).toEqual({x:0,y:0,width,height});};
+   const page=await visit('canvas',document(maps[2],'png')),before=await pixels(page,'img.picture'),size=label=>page.getByRole('radio',{name:label}),fills=async(width,height)=>{await expect.poll(()=>page.evaluate(()=>{const image=document.querySelector('img.picture');return image?`${image.naturalWidth}x${image.naturalHeight}`:'';})).toBe(`${width}x${height}`);await page.locator('#figure[data-ready=true] img.picture').waitFor();expect(await page.locator('#figure').boundingBox()).toEqual({x:0,y:0,width,height});};
    await page.locator('.strip-b').first().click();await size(/^Full screen/).click();await fills(1365,900);await page.keyboard.press('Escape');await expect(page.locator('aside.panel')).toBeHidden();await page.waitForTimeout(500);
    const {violations}=await new AxeBuilder({page}).withTags(['wcag2a','wcag2aa','wcag21a','wcag21aa']).analyze();expect(violations.map(({id,nodes})=>[id,nodes[0].target])).toEqual([]);await page.screenshot({path:path.join(output,`${name}-canvas-full.png`)});
-   const stored=await page.evaluate(()=>JSON.parse(localStorage.getItem('simplemappr.editor.v1.guest')).current),classic=await visit('classic',stored);expect(await pixels(page,'img.picture')).toEqual(await pixels(classic,'#mapOutputImage'));await classic.context().close();
    await page.setViewportSize({width:1100,height:700});await fills(1100,700);await page.getByRole('button',{name:'Data',exact:true}).click();await expect(page.locator('aside.panel')).toBeVisible();await page.setViewportSize({width:1365,height:900});await fills(1365,900);
-   await page.locator('.strip-b').first().click();await size(/^Standard/).click();await expect.poll(async()=>(await pixels(page,'img.picture')).hash).toBe(before.hash);await page.context().close();
+   await page.locator('.strip-b').first().click();await size(/^Standard/).click();await expect.poll(async()=>(await pixels(page,'img.picture')).hash).toBe(before.hash);
+   // Full screen is Beta UI state: switching to Classic opens Classic in its clean 900x450 layout with Settings open and Download unclipped, and returning to Beta restores full screen.
+   await size(/^Full screen/).click();await fills(1365,900);await page.keyboard.press('Escape');
+   await expect.poll(()=>page.evaluate(()=>localStorage.getItem('simplemappr.canvas.screen'))).toBe('{"w":900,"h":450}');
+   const stored=await page.evaluate(()=>JSON.parse(localStorage.getItem('simplemappr.editor.v1.guest')).current);
+   expect([stored.width,stored.height]).toEqual([900,450]);
+   await page.goto(site+'/');await page.waitForFunction(()=>/^blob:/.test(document.querySelector('#mapOutputImage').getAttribute('src'))&&document.querySelector('#mapOutput').getAttribute('aria-busy')!=='true');
+   await expect(page.locator('#mapTools')).toBeVisible();
+   const classicLayout=await page.evaluate(()=>({barRight:Math.round(document.querySelector('#actionsBar').getBoundingClientRect().right),dlRight:Math.round(document.querySelector('#actionsBar a.toolsDownload').getBoundingClientRect().right),imgW:document.querySelector('#mapOutputImage').naturalWidth,imgH:document.querySelector('#mapOutputImage').naturalHeight}));
+   expect([classicLayout.imgW,classicLayout.imgH]).toEqual([900,450]);
+   expect(classicLayout.barRight).toBeLessThanOrEqual(1365);expect(classicLayout.dlRight).toBeLessThanOrEqual(1365);
+   // Returning to Beta restores Full screen automatically.
+   await page.goto(site+'/beta');await fills(1365,900);
+   // Explicit printed figure sizes carry over pixel-identically to Classic without clipping or sidebar overlap.
+   await page.locator('.strip-b').first().click();await size(/^One column/).click();await page.keyboard.press('Escape');
+   await expect.poll(()=>page.evaluate(()=>document.querySelector('img.picture')?.naturalWidth)).toBe(440);
+   await page.locator('#figure[data-ready=true] img.picture').waitFor();
+   await expect.poll(()=>page.evaluate(()=>JSON.parse(localStorage.getItem('simplemappr.editor.v1.guest')||'{}').current?.width)).toBe(440);
+   const oneCol=await pixels(page,'img.picture'),oneColDoc=await page.evaluate(()=>JSON.parse(localStorage.getItem('simplemappr.editor.v1.guest')).current);
+   const classicOneCol=await visit('classic',oneColDoc);
+   expect(await pixels(classicOneCol,'#mapOutputImage')).toEqual(oneCol);
+   const oneColBox=await classicOneCol.evaluate(()=>({barW:Math.round(document.querySelector('#actionsBar').getBoundingClientRect().width),toolsLeft:Math.round(document.querySelector('#mapTools').getBoundingClientRect().left)}));
+   expect(oneColBox.barW).toBeGreaterThanOrEqual(520);expect(oneColBox.toolsLeft).toBeGreaterThanOrEqual(540);expect(oneColBox.toolsLeft).toBeLessThan(600);
+   // Classic's own expand toggle fits cleanly inside #mapWrapper without clipping Download, and New resets back to 900x450 with Settings open.
+   await classicOneCol.locator('#mapToolsCollapse a').click();await classicOneCol.waitForFunction(()=>document.querySelector('#mapOutput').getAttribute('aria-busy')!=='true'&&document.querySelector('#mapOutputImage').naturalWidth>900);
+   await expect(classicOneCol.locator('#mapTools')).toBeHidden();
+   const expanded=await classicOneCol.evaluate(()=>({barRight:Math.round(document.querySelector('#actionsBar').getBoundingClientRect().right),dlRight:Math.round(document.querySelector('#actionsBar a.toolsDownload').getBoundingClientRect().right),toggleRight:Math.round(document.querySelector('#mapToolsCollapse').getBoundingClientRect().right)}));
+   expect(expanded.barRight).toBeLessThanOrEqual(1365);expect(expanded.dlRight).toBeLessThanOrEqual(1365);expect(expanded.toggleRight).toBeLessThanOrEqual(1365);
+   await classicOneCol.locator('#actionsBar a.toolsNew').click();await classicOneCol.waitForFunction(()=>document.querySelector('#mapOutput').getAttribute('aria-busy')!=='true'&&document.querySelector('#mapOutputImage').naturalWidth===900);
+   await expect(classicOneCol.locator('#mapTools')).toBeVisible();
+   await classicOneCol.context().close();await page.context().close();
+  });
+  await check('full screen pan keeps visited views behind the drag and clears on style edits',async()=>{
+   const page=await visit('canvas',document({name:'pan',layers:['countries'],bbox_map:'-130,20,-50,60'},'png'));
+   await page.locator('.strip-b').first().click();await page.getByRole('radio',{name:/^Full screen/}).click();await page.keyboard.press('Escape');
+   await expect.poll(()=>page.evaluate(()=>{const img=document.querySelector('img.picture');return img?`${img.naturalWidth}x${img.naturalHeight}`:'';})).toBe('1365x900');
+   await page.locator('#figure[data-ready=true] img.picture').waitFor();
+   const shots=()=>page.evaluate(()=>[...document.querySelectorAll('#figure img.shot')].map(img=>{const r=img.getBoundingClientRect();return {src:img.src,picture:img.classList.contains('picture'),complete:img.complete,w:img.naturalWidth,left:Math.round(r.left),right:Math.round(r.right)};}));
+   const first=(await shots())[0].src;expect((await shots()).length).toBe(1);
+   // Pan sideways, wait for the new full-screen image to settle.
+   await page.mouse.move(900,450);await page.mouse.down();await page.mouse.move(550,450,{steps:8});await page.mouse.up();
+   await expect.poll(async()=>{const s=await shots();return (await page.locator('#figure').getAttribute('data-ready'))==='true'&&s.length===1&&s[0].src!==first;}).toBe(true);
+   const second=(await shots())[0].src;
+   // Drag back toward the first view and hold: the cached first frame must fill the exposed left side.
+   await page.mouse.move(550,450);await page.mouse.down();await page.mouse.move(900,450,{steps:8});
+   const mid=await shots();
+   expect(mid.length).toBe(2);
+   expect(mid[0]).toMatchObject({src:first,picture:false,complete:true,w:1365});
+   expect(mid[0].left).toBeLessThanOrEqual(5);expect(mid[0].right).toBeGreaterThanOrEqual(355);
+   expect(mid[1]).toMatchObject({src:second,picture:true});expect(mid[1].left).toBeGreaterThanOrEqual(340);
+   await page.mouse.up();
+   await expect.poll(async()=>{const s=await shots();return (await page.locator('#figure').getAttribute('data-ready'))==='true'&&s.length===1&&s[0].src!==second;}).toBe(true);
+   // Changing map style clears cached frames so stale visuals never peek through on the next drag.
+   await page.getByRole('button',{name:'Map style',exact:true}).click();
+   const third=(await shots())[0].src;
+   await page.getByRole('radiogroup',{name:'Grid'}).getByRole('radio',{name:'Auto'}).click();
+   await expect.poll(async()=>{const s=await shots();return (await page.locator('#figure').getAttribute('data-ready'))==='true'&&s[0].src!==third;}).toBe(true);
+   await page.keyboard.press('Escape');
+   await page.mouse.move(900,450);await page.mouse.down();await page.mouse.move(650,450,{steps:6});
+   const afterEdit=await shots();
+   expect(afterEdit.length).toBe(1);expect(afterEdit[0].picture).toBe(true);
+   await page.mouse.up();await page.context().close();
   });
   await page.context().close();
   if(receipt.outbound.length||receipt.pageErrors.length)failures++;

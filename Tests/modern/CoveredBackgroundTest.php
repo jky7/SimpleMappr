@@ -42,7 +42,7 @@ final class CoveredBackgroundTest extends TestCase
                 $layers=array_values(array_diff(['relief','reliefalt','reliefgrey','reliefgreyalt'],[$top]));$layers[]=$top;$layers[]='countries';
                 $combined=$this->application($layers,['download'=>$download]);$single=$this->application([$top,'countries'],['download'=>$download]);
                 self::assertSame($single->get_image()->getBytes(),$combined->get_image()->getBytes());
-                self::assertSame([$top,'countries','base'],$combined->get_renderLayers());
+                self::assertSame([$top,'countries'],$combined->get_renderLayers());
                 foreach ($layers as $name) { self::assertArrayHasKey($name,$combined->request->layers); }
                 foreach (array_diff(['relief','reliefalt','reliefgrey','reliefgreyalt'],[$top]) as $hidden) {
                     self::assertNull($combined->get_map_obj()->getLayerByName($hidden),'Covered imagery must never enter the native map.');

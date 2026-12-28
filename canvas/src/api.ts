@@ -25,22 +25,28 @@ export const json = async <T,>(path: string, init?: RequestInit & { wait?: numbe
 };
 const post = (body: URLSearchParams | FormData): RequestInit => ({ method: 'POST', body });
 
-export type Rendered = {
-  mapOutputImage: string; size: [number, number]; rendered_bbox: string; rendered_rotation: number | string; rendered_projection: string;
-  rendered_origin: string | number | false | null; legend_url: string | null; scalebar_url: string | null; bad_points: string; bad_drawings: string;
-  relief_source?: unknown;
-};
-export const renderMap = (form: URLSearchParams, signal: AbortSignal) => json<Rendered>('/application.json', { ...post(form), signal });
+import { decodePreview, previewBody, type Rendered } from './preview';
+export { previewScale, type Rendered } from './preview';
+
+/** Request a preview in one round trip (length-prefixed JSON metadata + raw image bytes), with JSON fallback. */
+export async function renderMap(form: URLSearchParams, signal: AbortSignal, options?: { fastRelief?: boolean; scale?: number }): Promise<Rendered> {
+  const body = previewBody(form, options?.fastRelief, options?.scale);
+  const r = await request('/application.json', { ...post(body), signal });
+  try { return decodePreview(await r.arrayBuffer(), (r.headers.get('content-type') || '').includes('application/vnd.simplemappr.preview')); }
+  catch { throw new ApiError(t('The server sent an answer that could not be read.'), r.status); }
+}
 export const download = async (path: string, form: URLSearchParams, signal?: AbortSignal) => (await request(path + (config.locale === 'en_US' ? '' : `?locale=${config.locale}`), { ...post(form), signal, wait: 90000 })).blob();
 export const queryRegion = (form: URLSearchParams) => json<string[]>('/query', post(form));
 
 export type SavedMap = { mid: number; title: string; created: number; updated: number | null; sid: number | null; share: string | null };
 export const listMaps = () => json<SavedMap[]>('/usermap.json');
 export const openMap = (mid: number) => json<{ map: unknown; title: string; share_url: string | null }>(`/usermap/${mid}.json`);
-export function saveMap(map: Record<string, any>) {
+/** `mid` is the open map, updated in place while its title is unchanged. Without `replace`, a title another map has is a 409. */
+export function saveMap(map: Record<string, any>, mid?: number, replace = false) {
   const f = new URLSearchParams();
   const put = (name: string, v: any) => { if (v !== null && typeof v === 'object') for (const [k, x] of Object.entries(v)) put(`${name}[${k}]`, x); else f.set(name, String(v)); };
   for (const [k, v] of Object.entries(map)) if (k !== 'schema_version') put(k, v);
+  if (mid) f.set('save[mid]', String(mid)); if (replace) f.set('save[replace]', '1');
   return json<{ mid: number; share_url: string | null }>('/usermap', post(f));
 }
 export const deleteMap = (mid: number) => json('/usermap/' + mid, { method: 'DELETE' });

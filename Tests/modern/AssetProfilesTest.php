@@ -89,4 +89,85 @@ final class AssetProfilesTest extends TestCase
             unlink($root.'/data/physical/fixture.dbf');rmdir($root.'/data/physical');rmdir($root.'/data');unlink($root.'/fixture.zip');rmdir($root);
         }
     }
+
+    public function testPruneRetiredOverviewsRejectsOnCheckAndRemovesSidecarsWithoutTouchingSources(): void
+    {
+        $root = sys_get_temp_dir().'/mappr-prune-ovr-'.bin2hex(random_bytes(8));
+        mkdir($root.'/relief', 0755, true);
+        mkdir($root.'/eco', 0755, true);
+        try {
+            $tif = $root.'/relief/HYP_HR_SR_OB_DR.tif';
+            $shp = $root.'/eco/Ecoregions2017.shp';
+            $qix = $root.'/eco/Ecoregions2017.qix';
+            file_put_contents($tif, 'source-tif');
+            file_put_contents($shp, 'source-shp');
+            file_put_contents($qix, 'SQTspatial');
+
+            $retiredFiles = [
+                $tif.'.ovr',
+                $tif.'.bilin.vrt',
+                $root.'/eco/Ecoregions2017.ovr.tif',
+                $root.'/eco/Ecoregions2017.ovr.tif.ovr',
+            ];
+            foreach ($retiredFiles as $file) { file_put_contents($file, 'retired'); }
+            mkdir($root.'/relief/.ovr-stale', 0700, true);
+            file_put_contents($root.'/relief/.ovr-stale/tmp', 'junk');
+            mkdir($root.'/eco/.vecovr-stale', 0700, true);
+            file_put_contents($root.'/eco/.vecovr-stale/tmp', 'junk');
+
+            $manifest = [
+                'schemaVersion' => 1,
+                'assets' => [
+                    ['destination' => 'relief', 'components' => [['name' => 'HYP_HR_SR_OB_DR.tif']]],
+                    ['destination' => 'eco', 'components' => [['name' => 'Ecoregions2017.shp']]],
+                ],
+            ];
+
+            // --check must fail while retired sidecars exist and must not delete anything.
+            try {
+                AssetInstaller::pruneRetiredOverviews($manifest, $root, true);
+                self::fail('Accepted present retired overview sidecar on --check.');
+            } catch (RuntimeException $error) {
+                self::assertStringContainsString('Retired overview still present', $error->getMessage());
+            }
+            foreach ($retiredFiles as $file) { self::assertFileExists($file); }
+
+            // Install mode removes all retired sidecars & staging dirs while preserving sources and .qix.
+            self::assertSame(4, AssetInstaller::pruneRetiredOverviews($manifest, $root, false));
+            foreach ($retiredFiles as $file) { self::assertFileDoesNotExist($file); }
+            self::assertDirectoryDoesNotExist($root.'/relief/.ovr-stale');
+            self::assertDirectoryDoesNotExist($root.'/eco/.vecovr-stale');
+            self::assertSame('source-tif', file_get_contents($tif));
+            self::assertSame('source-shp', file_get_contents($shp));
+            self::assertSame('SQTspatial', file_get_contents($qix));
+
+            // Subsequent --check and install are clean no-ops.
+            self::assertSame(0, AssetInstaller::pruneRetiredOverviews($manifest, $root, true));
+            self::assertSame(0, AssetInstaller::pruneRetiredOverviews($manifest, $root, false));
+
+            // Symlinked retired sidecar is rejected in both modes without unlinking its target.
+            symlink($tif, $tif.'.ovr');
+            foreach ([true, false] as $check) {
+                try {
+                    AssetInstaller::pruneRetiredOverviews($manifest, $root, $check);
+                    self::fail('Accepted symlinked retired overview.');
+                } catch (RuntimeException $error) {
+                    self::assertStringContainsString('symlink', $error->getMessage());
+                }
+            }
+            self::assertSame('source-tif', file_get_contents($tif));
+        } finally {
+            $remove = static function (string $dir) use (&$remove): void {
+                if (is_link($dir) || !is_dir($dir)) { return; }
+                foreach (scandir($dir) ?: [] as $entry) {
+                    if ($entry === '.' || $entry === '..') { continue; }
+                    $path = $dir.'/'.$entry;
+                    if (!is_link($path) && is_dir($path)) { $remove($path); }
+                    else { @unlink($path); }
+                }
+                @rmdir($dir);
+            };
+            $remove($root);
+        }
+    }
 }

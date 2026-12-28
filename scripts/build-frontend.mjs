@@ -21,7 +21,8 @@ let ui='';
 for(const name of ['widgets/tabs','widgets/dialog','widgets/accordion','widgets/slider','widgets/autocomplete','widgets/draggable','effects/effect-slide'])ui+=await uiModule(name);
 const retained=['jquery.colorpicker.js','jquery.Jcrop.js','jquery.tinycircleslider.js'];
 const manifest={schemaVersion:1,assets:{},retainedInputs:{},jqueryUiModules:[...modules].map(f=>f.replace('node_modules/jquery-ui/ui/',''))};
-let editor='';
+const core=await build({entryPoints:['canvas/src/classic.ts'],bundle:true,format:'iife',globalName:'MapCore',target:'es2020',write:false});
+let editor=core.outputFiles[0].text;
 for(const name of [...retained,'map-document.js','editor-storage.js','simplemappr.js']){
  const source=await readFile(`public/javascript/${name}`,'utf8');editor+='\n'+source;
  if(retained.includes(name))manifest.retainedInputs[name]=sha(source);

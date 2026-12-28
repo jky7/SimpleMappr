@@ -5,6 +5,7 @@ final class DetailedRelief
 {
     public const HALF_WORLD = 20037508.342789244;
     public const CACHE = '/var/cache/simplemappr-relief';
+    public const BAKER = '/usr/local/bin/simplemappr-bake-tile';
     public const MAX_TILES = 256;
     public const MAX_NORTHING = 17821911.959436886;
     public const SOURCE = 'https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/ASTER_GDEM_Greyscale_Shaded_Relief/default/GoogleMapsCompatible_Level12';
@@ -115,6 +116,115 @@ final class DetailedRelief
             $table[$index]=[...self::tint(($entry['low']+$high)/2),255];
         }
         return self::$tintTableCache=$table;
+    }
+
+    /**
+     * Pre-composite a batch of [greyBytes, indexBytes] pairs into RGBA PNGs using the compiled C helper
+     * when installed, falling back to the pure-PHP implementation otherwise.
+     *
+     * @param array<string, array{0: string, 1: string}> $pairs
+     * @return array<string, string>
+     */
+    public static function bakeColourTileBatch(array $pairs,?string $baker=null,?float $deadline=null): array
+    {
+        if (!$pairs) { return []; }
+        $binary=$baker ?? self::BAKER;
+        if ($binary==='' || !is_executable($binary)) {
+            $out=[];
+            foreach ($pairs as $name=>[$greyBytes,$indexBytes]) {
+                if ($deadline!==null && hrtime(true)/1e9>=$deadline) { throw new \RuntimeException('Relief download timed out.',503); }
+                $out[$name]=self::bakeColourTileBytes($greyBytes,$indexBytes);
+            }
+            return $out;
+        }
+        $tintTable=self::tintTable();
+        $tintBin='';
+        for ($i=0;$i<256;$i++) {
+            $rgba=$tintTable[$i] ?? [0,0,0,0];
+            $tintBin.=pack('CCCC',$rgba[0],$rgba[1],$rgba[2],$rgba[3]);
+        }
+        $results=[];
+        foreach (array_chunk($pairs,self::MAX_TILES,true) as $chunk) {
+            $names=array_keys($chunk);
+            $payload="SMBK\x01\x00\x00\x00".pack('N',count($chunk)).$tintBin;
+            foreach ($chunk as [$greyBytes,$indexBytes]) {
+                $glen=strlen($greyBytes);$ilen=strlen($indexBytes);
+                if ($glen===0 || $glen>ReliefTileCache::MAX_BYTES || $ilen===0 || $ilen>ReliefTileCache::MAX_BYTES) {
+                    throw new \RuntimeException('Detailed relief cache contains an invalid tile.',503);
+                }
+                $payload.=pack('NN',$glen,$ilen).$greyBytes.$indexBytes;
+            }
+            $response=self::runTileBaker($binary,$payload,$deadline ?? (hrtime(true)/1e9+15));
+            $offset=0;$totalLen=strlen($response);
+            foreach ($names as $name) {
+                if ($offset+8>$totalLen) { throw new \RuntimeException('Detailed relief tile compositor returned truncated output.',503); }
+                $hdr=unpack('Nstatus/Nlen',substr($response,$offset,8));
+                $offset+=8;
+                $len=$hdr['len'];
+                if ($hdr['status']!==0 || $len===0 || $len>ReliefTileCache::MAX_BYTES || $offset+$len>$totalLen) {
+                    throw new \RuntimeException('Detailed relief cache contains an invalid tile.',503);
+                }
+                $results[$name]=substr($response,$offset,$len);
+                $offset+=$len;
+            }
+            if ($offset!==$totalLen) { throw new \RuntimeException('Detailed relief tile compositor returned unexpected output.',503); }
+        }
+        return $results;
+    }
+
+    private static function runTileBaker(string $binary,string $payload,float $deadline): string
+    {
+        $process=@proc_open([$binary],[['pipe','r'],['pipe','w'],['file','/dev/null','a']],$pipes);
+        if (!is_resource($process)) { throw new \RuntimeException('Detailed relief tile compositor is unavailable.',503); }
+        stream_set_blocking($pipes[0],false);
+        stream_set_blocking($pipes[1],false);
+        $inLen=strlen($payload);$inPos=0;$inOpen=true;$outEof=false;
+        $out='';$maxOut=self::MAX_TILES*(ReliefTileCache::MAX_BYTES+8);
+        try {
+            while ($inOpen || !$outEof) {
+                $remaining=$deadline-hrtime(true)/1e9;
+                if ($remaining<=0) { throw new \RuntimeException('Relief download timed out.',503); }
+                $read=$outEof ? [] : [$pipes[1]];
+                $write=$inOpen ? [$pipes[0]] : [];
+                $except=null;
+                $sec=(int)floor(min(0.2,$remaining));
+                $usec=(int)((min(0.2,$remaining)-$sec)*1e6);
+                $ready=@stream_select($read,$write,$except,$sec,$usec);
+                if ($ready===false) { usleep(1000);continue; }
+                if ($write) {
+                    $written=@fwrite($pipes[0],substr($payload,$inPos,65536));
+                    if ($written===false || ($written===0 && !proc_get_status($process)['running'])) {
+                        fclose($pipes[0]);$inOpen=false;
+                    } else {
+                        $inPos+=$written;
+                        if ($inPos>=$inLen) { fclose($pipes[0]);$inOpen=false; }
+                    }
+                }
+                if ($read) {
+                    $chunk=@fread($pipes[1],65536);
+                    if (is_string($chunk) && $chunk!=='') {
+                        if (strlen($out)+strlen($chunk)>$maxOut) { throw new \RuntimeException('Detailed relief tile compositor exceeded output limit.',503); }
+                        $out.=$chunk;
+                    } elseif ($chunk===false || feof($pipes[1])) {
+                        $outEof=true;
+                        if ($inOpen) { fclose($pipes[0]);$inOpen=false; }
+                    }
+                }
+            }
+            fclose($pipes[1]);
+            while (proc_get_status($process)['running']) {
+                if (hrtime(true)/1e9>=$deadline) { throw new \RuntimeException('Relief download timed out.',503); }
+                usleep(5000);
+            }
+            $code=proc_close($process);
+            $process=null;
+            if ($code!==0) { throw new \RuntimeException('Detailed relief tile compositor failed.',503); }
+            return $out;
+        } finally {
+            if ($inOpen && is_resource($pipes[0] ?? null)) { fclose($pipes[0]); }
+            if (is_resource($pipes[1] ?? null)) { fclose($pipes[1]); }
+            if (is_resource($process)) { proc_terminate($process,9);proc_close($process); }
+        }
     }
 
     /** Pre-composite one greyscale shaded-relief JPEG and elevation index PNG into an RGBA PNG (soft-light 85% + multiply 25%). */

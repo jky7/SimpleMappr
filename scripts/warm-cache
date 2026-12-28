@@ -65,17 +65,15 @@ try {
         'esri:102024' => '25',
         'epsg:3112'   => '134',
     ];
-    $reliefLayers = ['relief', 'reliefalt', 'reliefgrey', 'reliefgreyalt'];
     $jobs = [];
-    $addJob = static function (string $projection, string $origin, array $layers) use (&$jobs, $ordered, $reliefLayers): void {
+    $addJob = static function (string $projection, string $origin, array $layers) use (&$jobs, $ordered): void {
         $layers = $ordered($layers);
         if (!$layers) { return; }
-        $isRelief = (bool)array_intersect($layers, $reliefLayers);
         $jobs[] = [
             'projection' => $projection,
             'origin' => $origin,
             'layers' => $layers,
-            'output' => $isRelief ? 'jpg' : 'png',
+            'output' => 'png',
         ];
     };
 
@@ -117,6 +115,7 @@ try {
             'height' => '450',
             'border_thickness' => '1.25',
             'output' => $job['output'],
+            'inline_preview' => '1',
         ];
         foreach ($job['layers'] as $layer) {
             $params['layers'][$layer] = 'on';

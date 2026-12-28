@@ -4,9 +4,10 @@ const fs=require('node:fs');
 const path=require('node:path');
 const {JSDOM}=require('jsdom');
 const root=path.resolve(__dirname,'../..');
+const core=require('esbuild').buildSync({entryPoints:[path.join(root,'canvas/src/classic.ts')],bundle:true,format:'iife',globalName:'MapCore',write:false}).outputFiles[0].text;
 function editor(original=false){
  const dom=new JSDOM('<!doctype html><html><body><form id="form-mapper"><input id="m-mapSaveTitle"><input id="save[title]" name="save[title]"><input id="file-name"><input id="download_factor"><input id="download_filetype"><input id="grid_space"><input id="bbox_rubberband"><input id="rendered_origin"><input id="origin_map"><input id="fileInput" type="file"><select class="m-mapShape"><option value="circle">Circle</option><option value="square">Square</option></select><div id="fieldSetsPoints"></div><div id="fieldSetsWKT"></div><div id="fieldSetsRegions"></div><div id="upload-panel"></div><div id="mapSave"></div></form><div id="map-loader"><span class="mapper-loading-spinner"></span></div><div id="mapOutput"><img id="mapOutputImage"></div><div id="mapper-loading-error-message">Could not load map. Please retry.</div></body></html>',{url:'http://localhost/',runScripts:'outside-only'});
- const w=dom.window;
+ const w=dom.window;Object.assign(w,{TextEncoder,TextDecoder});w.MapCore=w.eval(core+';MapCore');
  w.eval(fs.readFileSync(path.join(root,'node_modules/jquery/dist/jquery.js'),'utf8'));
  const builtManifest=JSON.parse(fs.readFileSync(path.join(root,'public/build/manifest.json')));
  w.eval(fs.readFileSync(path.join(root,'public/build',builtManifest.assets['jquery-ui'].file),'utf8'));
@@ -20,7 +21,9 @@ function editor(original=false){
 }
 function finish(t,e){t.after(()=>e.dom.window.close());return e;}
 function viewportEditor(t){
- const e=finish(t,editor());let tick=1000;const requests=[];
+ const e=finish(t,editor());let tick=1000;const requests=[],images=[];
+ e.w.Image=class {constructor(){images.push(this);}};
+ const loaded=()=>images.at(-1).onload(),broken=()=>images.at(-1).onerror();
  e.w.Date.prototype.getTime=()=>++tick;
  e.$('#origin_map,#bbox_rubberband').each(function(){e.$(this).attr('name',this.id);});
  for(const name of ['bbox_map','projection_map','projection','origin','rotation','width','height','pan'])e.$('#form-mapper').append(`<input type="hidden" id="${name}" name="${name}">`);
@@ -31,8 +34,8 @@ function viewportEditor(t){
  function respond(bbox,projection='epsg:4326',origin=false){
   requests.at(-1).success({size:[900,450],mapOutputImage:'/map-'+requests.length+'.png',rendered_bbox:bbox,rendered_projection:projection,rendered_origin:origin,rendered_rotation:0});
  }
- function render(bbox,projection,origin){respond(bbox,projection,origin);e.$('#mapOutputImage').trigger('load');}
- return {...e,requests,respond,render,request:()=>new URLSearchParams(requests.at(-1).data)};
+ function render(bbox,projection,origin){respond(bbox,projection,origin);loaded();}
+ return {...e,requests,images,loaded,broken,respond,render,request:()=>new URLSearchParams(requests.at(-1).data)};
 }
 test('Undo and Redo restore completed pan viewports and their projection source tuple',t=>{
  const e=viewportEditor(t),a='-90,-60,-30,10',b='-80,-60,-20,10',c='-80,-50,-20,20';
@@ -47,7 +50,7 @@ test('failed and superseded previews do not become undo destinations',t=>{
  const e=viewportEditor(t),a='-90,-60,-30,10',b='-80,-60,-20,10';
  e.p.showMap();e.render(a);
  e.p.mapPan('right');e.requests.at(-1).error({},'error');
- e.p.mapPan('up');e.respond('failed-image');e.$('#mapOutputImage').trigger('error');
+ e.p.mapPan('up');e.respond('failed-image');e.broken();
  e.p.mapPan('left');const superseded=e.requests.at(-1);
  e.p.mapPan('right');superseded.success({size:[900,450],mapOutputImage:'/stale.png',rendered_bbox:'stale'});e.render(b);
  e.p.mapUndo();assert.equal(e.request().get('bbox_map'),a);
@@ -66,16 +69,16 @@ test('failed Undo and Redo previews leave their destinations available for retry
  const e=viewportEditor(t),a='-90,-60,-30,10',b='-80,-60,-20,10',c='-80,-50,-20,20';
  e.p.showMap();e.render(a);e.p.mapPan('right');e.render(b);e.p.mapPan('up');e.render(c);
  e.p.mapUndo();e.requests.at(-1).error({},'error');e.p.mapUndo();assert.equal(e.request().get('bbox_map'),b);e.render(b);
- e.p.mapRedo();e.respond(c);e.$('#mapOutputImage').trigger('error');
+ e.p.mapRedo();e.respond(c);e.broken();
  const count=e.requests.length;e.p.mapRedo();assert.equal(e.requests.length,count+1);assert.equal(e.request().get('bbox_map'),c);e.render(c);
 });
 test('Undo and Redo restore expanded preview width without losing their destinations',t=>{
  const e=viewportEditor(t),bbox='-90,-60,-30,10';
  Object.defineProperty(e.w.document.documentElement,'clientWidth',{value:1400});
  e.$('body').append('<div id="mapToolsCollapse"><a href="#">Toggle settings</a></div><div id="mapTools"></div><div id="map"></div>');e.p.bindPanelToggle();
- e.p.showMap();e.render(bbox);e.$('#mapToolsCollapse a').trigger('click');assert.equal(e.request().get('width'),'1372');e.render(bbox);
+ e.p.showMap();e.render(bbox);e.$('#mapToolsCollapse a').trigger('click');assert.equal(e.request().get('width'),'1400');e.render(bbox);
  e.p.mapUndo();assert.equal(e.request().get('width'),'900');assert.equal(e.$('#mapToolsCollapse').hasClass('mapTools-collapsed'),true);e.render(bbox);assert.equal(e.$('#mapToolsCollapse').hasClass('mapTools-collapsed'),false);
- const count=e.requests.length;e.p.mapRedo();assert.equal(e.requests.length,count+1);assert.equal(e.request().get('width'),'1372');e.render(bbox);
+ const count=e.requests.length;e.p.mapRedo();assert.equal(e.requests.length,count+1);assert.equal(e.request().get('width'),'1400');e.render(bbox);
  e.p.mapUndo();assert.equal(e.request().get('width'),'900');
 });
 test('a pending preview records submitted data without losing later draft edits',t=>{
@@ -84,7 +87,7 @@ test('a pending preview records submitted data without losing later draft edits'
  const field=e.$('[name="coords[0][data]"]');
  e.p.showMap();assert.equal(e.request().get('coords[0][data]'),'0,0');
  field.val('10,10');e.respond('-90,-60,-30,10');
- field.val('20,20');e.$('#mapOutputImage').trigger('load');
+ field.val('20,20');e.loaded();
  const names=e.p.storageType('do-'),saved=e.w.SimpleMapprStorage.get(names.at(-1));
  assert.equal(saved.coords[0].data,'0,0');
  assert.equal(saved.bbox_map,'-90,-60,-30,10');
@@ -140,6 +143,38 @@ test('empty save title can be corrected without reopening the dialog',t=>{
  e.$.fn.dialog=function(options){if(typeof options==='object')buttons=options.buttons;return this;};
  e.p.setFormOptions=()=>{};e.$.ajax=()=>{requests++;};e.p.mapSave();buttons[0].click.call(e.$('#mapSave')[0]);
  e.$('#m-mapSaveTitle').val('Corrected');buttons[0].click.call(e.$('#mapSave')[0]);assert.equal(requests,1);
+});
+test('saving updates only the open map, and another map with the title is replaced only after a yes',t=>{
+ const e=finish(t,editor());let buttons;const requests=[],errors=[];
+ e.$.fn.dialog=function(options){if(typeof options==='object')buttons=options.buttons;return this;};
+ e.$.fn.slider=function(){return this;};
+ for(const name of ['setFormOptions','showSpinner','hideSpinner','loadMapList','activateEmbed','showMap','bindStorage','tabSelector','toggleUndo','toggleRedo','resetJbbox','mapRebuild','clearZone','restorePreviewWidth'])e.p[name]=()=>{};
+ e.p.showErrorMessage=message=>errors.push(message);
+ e.$.ajax=options=>{requests.push(options);return {abort(){}};};
+ const save=title=>{e.$('#m-mapSaveTitle').val(title);e.p.mapSave();buttons[0].click.call(e.$('#mapSave')[0]);return new URLSearchParams(requests.at(-1).data);};
+ const document=title=>({...e.p.readDocument(),save:{title}});
+ e.p.loadMap(e.$('<a data-id="1038">')[0]);requests.at(-1).success({status:'ok',mid:1038,map:document('Ontario sites'),share_url:null});
+ let body=save('Ontario sites');assert.equal(body.get('save[mid]'),'1038');assert.equal(body.get('save[title]'),'Ontario sites');assert.equal(body.has('save[replace]'),false);
+ assert.deepEqual(Object.keys(e.p.readDocument().save),['title'],'the map id stays out of the document');
+ requests.at(-1).success({status:'ok',mid:1038,share_url:null});
+ // Undo within the opened map keeps it. Undo past its start, even to a document with the same title, forgets it.
+ e.p.renderHistory=(value,commit)=>commit();
+ const start=e.p.vars.documentStart,store=e.w.SimpleMapprStorage;store.flush();
+ store.set('do-'+(start-5),document('Ontario sites'));store.set('do-'+start,document('Ontario sites'));store.set('do-'+(start+5),document('Ontario sites'));
+ e.p.mapUndo();assert.equal(e.p.vars.openedMap,1038);
+ e.p.mapUndo();assert.equal(e.p.vars.openedMap,null);
+ // Saved after that undo, then redone into the newer document.
+ e.p.vars.openedMap=5;e.p.mapRedo();assert.equal(e.p.vars.openedMap,null);
+ e.p.mapNew();body=save('ontario sites');assert.equal(body.has('save[mid]'),false);
+ const sent=requests.length;requests.at(-1).error({status:409,responseJSON:{error:'taken'}});
+ assert.equal(requests.length,sent,'nothing is sent before the answer');assert.deepEqual(errors,[]);
+ buttons[1].click.call(e.$('body')[0]);assert.equal(requests.length,sent,'Cancel sends nothing');
+ buttons[0].click.call(e.$('body')[0]);body=new URLSearchParams(requests.at(-1).data);
+ assert.equal(body.get('save[replace]'),'1');assert.equal(body.get('save[title]'),'ontario sites');
+ requests.at(-1).success({status:'ok',mid:1038,share_url:null});assert.equal(e.p.vars.openedMap,1038);
+ e.p.mapNew();assert.equal(e.p.vars.openedMap,null);
+ save('Slow');const slow=requests.at(-1);e.p.mapNew();slow.success({status:'ok',mid:7,share_url:null});
+ assert.equal(e.p.vars.openedMap,null,'a late answer belongs to the map that was saved, not the new one');
 });
 test('Tab and Enter remain available to inputs and form submit previews',t=>{
  const e=finish(t,editor());let rendered=0;e.p.missingFieldSetTitle=()=>false;e.p.destroyRedo=()=>{};e.p.showMap=()=>{rendered++;};e.p.tabSelector=()=>{};
@@ -292,7 +327,7 @@ test('failed new branches and ocean clicks retain the available Redo destination
  e.p.showMap();e.render(a);e.p.mapPan('right');e.render(b);e.p.mapUndo();e.render(a);
  e.p.mapPan('up');e.requests.at(-1).error({},'error');
  let count=e.requests.length;e.p.mapRedo();assert.equal(e.requests.length,count+1);assert.equal(e.request().get('bbox_map'),b);e.render(b);
- e.p.mapUndo();e.render(a);e.p.mapPan('up');e.respond('-90,-50,-30,20');e.$('#mapOutputImage').trigger('error');
+ e.p.mapUndo();e.render(a);e.p.mapPan('up');e.respond('-90,-50,-30,20');e.broken();
  count=e.requests.length;e.p.mapRedo();assert.equal(e.requests.length,count+1);e.render(b);
  e.p.mapUndo();e.render(a);e.p.vars.fillColor={r:150,g:150,b:150};e.p.aQuery({data:e.p});e.requests.at(-1).success([]);
  count=e.requests.length;e.p.mapRedo();assert.equal(e.requests.length,count+1);assert.equal(e.request().get('bbox_map'),b);
@@ -302,19 +337,19 @@ test('Ctrl+X activates crop when the keyboard event reaches the preview',t=>{
  e.$('#mapOutput').trigger(e.$.Event('keydown',{key:'x',ctrlKey:true}));assert.equal(cropped,1);
 });
 for(const action of ['mapUndo','mapRedo'])for(const failure of ['request','image','malformed'])test(`${action} ${failure} failure retains the displayed map, draft and panel width`,t=>{
- const e=viewportEditor(t),a='-90,-60,-30,10',b='-80,-60,-20,10';
+ const e=viewportEditor(t),a='-90,-60,-30,10',b='-800000,-600000,-200000,100000';
  e.$('body').append('<div id="mapToolsCollapse"><a href="#">Toggle settings</a></div><div id="mapTools"></div><div id="map"></div>');
  e.$('#form-mapper').append('<textarea name="coords[0][data]">0,0</textarea>');
- e.p.showMap();e.render(a);e.$('#width').val('1372');e.p.restorePreviewWidth(1372);e.p.mapPan('right');e.render(b,'esri:102015',-55);
+ e.p.showMap();e.render(a);e.$('#width').val('1400');e.p.restorePreviewWidth(1400);e.p.mapPan('right');e.render(b,'esri:102015',-55);
  if(action==='mapRedo'){e.p.mapUndo();e.render(a);}
  e.$('[name="coords[0][data]"]').val('draft kept');
  const doc=JSON.stringify(e.p.readDocument()),image=e.$('#mapOutputImage').attr('src'),width=e.$('#map').width(),history=JSON.stringify(e.w.SimpleMapprStorage.index());
  e.p[action]();
  if(failure==='request')e.requests.at(-1).error({},'error');
  else if(failure==='malformed')e.requests.at(-1).success({});
- else {e.respond('failed viewport','epsg:4326',false);e.$('#mapOutputImage').trigger('error');}
+ else {e.respond('failed viewport','epsg:4326',false);e.broken();}
  assert.equal(JSON.stringify(e.p.readDocument()),doc);assert.equal(e.$('#map').width(),width);assert.equal(e.$('#mapOutputImage').attr('src'),image);assert.equal(JSON.stringify(e.w.SimpleMapprStorage.index()),history);
- e.p.mapPan('left');assert.equal(e.request().get('bbox_map'),action==='mapUndo'?b:a);
+ e.p.mapPan('left');assert.equal(e.p.vars.picture.frame.bbox,action==='mapUndo'?b:a);assert.equal(panOffset(e),'72,0');
 });
 
 test('a superseded history image cannot replace the rollback view',t=>{
@@ -326,13 +361,21 @@ test('a superseded history image cannot replace the rollback view',t=>{
 function drag(e,type,x,y,extra={}){e.$('#mapOutputImage').trigger(e.$.Event(type,{button:0,pointerId:1,pointerType:'mouse',clientX:x,clientY:y,...extra}));}
 function tf(e){return e.$('#mapOutputImage')[0].style.transform;}
 function draggableEditor(t){const e=viewportEditor(t);e.p.bindDragPan();e.p.showMap();e.render('-90,-60,-30,10');return e;}
-test('dragging the map slides the image and sends one pixel-offset pan on release',t=>{
+// Recover the source rectangle independently from the absolute bbox, in CSS pixels.
+function sourceRect(e) {
+ const [x0,y0,x1,y1]=e.p.vars.picture.frame.bbox.split(',').map(Number),cs=Math.max((x1-x0)/899,(y1-y0)/449);
+ const [a,b,c,d]=e.request().get('bbox_map').split(',').map(Number);
+ const w=(c-a)/cs*900/899,h=(d-b)/cs*450/449,x=450+(a+c-x0-x1)/2/cs,y=225-(b+d-y0-y1)/2/cs;
+ return [x-w/2,y-h/2,x+w/2,y+h/2].map(n=>Math.round(n*100)/100).join(',');
+}
+function panOffset(e){return sourceRect(e).split(',').slice(0,2).map(v=>-Number(v)).join(',');}
+test('dragging the map slides the image and sends one absolute viewport on release',t=>{
  const e=draggableEditor(t),before=e.requests.length;
  drag(e,'pointerdown',100,100);drag(e,'pointermove',130,80);
  assert.equal(tf(e),'translate(30px,-20px)');
  assert.equal(e.requests.length,before,'nothing is rendered while dragging');
  drag(e,'pointerup',130,80);
- assert.equal(e.requests.length,before+1);assert.equal(e.request().get('pan'),'30,-20');
+ assert.equal(e.requests.length,before+1);assert.equal(panOffset(e),'30,-20');
  assert.equal(tf(e),'translate(30px,-20px)','the image stays put until the new render arrives');
  e.render('-95,-55,-35,15');
  assert.equal(tf(e),'');assert.equal(e.$('#pan').val(),'');
@@ -351,7 +394,7 @@ test('Escape cancels a drag and the image snaps back without a render',t=>{
 test('a failed pan render snaps the image back and does not leave a pending pan behind',t=>{
  const e=draggableEditor(t);
  drag(e,'pointerdown',100,100);drag(e,'pointermove',150,100);drag(e,'pointerup',150,100);
- assert.equal(e.request().get('pan'),'50,0');e.requests.at(-1).error({},'error');
+ assert.equal(panOffset(e),'50,0');e.requests.at(-1).error({},'error');
  assert.equal(tf(e),'');assert.equal(e.$('#pan').val(),'');
 });
 test('touch pointers, other buttons and active crop or zoom tools never start a pan',t=>{
@@ -380,6 +423,18 @@ test('a tab named in the URL hash opens that tab whatever position the role give
  }
 });
 function slide(e,from,to){drag(e,'pointerdown',from[0],from[1]);drag(e,'pointermove',to[0],to[1]);drag(e,'pointerup',to[0],to[1]);}
+test('a pan back reuses previews, then a layer change discards them',t=>{
+ const e=draggableEditor(t);
+ slide(e,[100,100],[220,100]);e.render('-98,-60,-38,10');
+ slide(e,[220,100],[100,100]);
+ assert.equal(e.$('#mapOutput .previous-view').attr('src'),'/map-1.png');
+ e.render('-90,-60,-30,10');
+ assert.equal(e.$('#mapOutput .previous-view').length,0);
+ assert.equal(e.p.vars.recentViews.length,1,'the current view is not duplicated');
+ e.$('#form-mapper').append('<input name="layers[rivers]" value="1">');
+ slide(e,[100,100],[120,100]);e.render('-91,-60,-31,10');
+ assert.equal(e.p.vars.recentViews.length,0);
+});
 test('the preview frame keeps clipping the slid image until the new render arrives',t=>{
  const e=draggableEditor(t);
  slide(e,[100,100],[150,100]);
@@ -395,7 +450,7 @@ test('a second drag while the first render is pending continues from the slid im
  drag(e,'pointerdown',100,100);drag(e,'pointermove',110,100);
  assert.equal(tf(e),'translate(40px,0px)','no snap back to the original place');
  drag(e,'pointerup',110,100);
- assert.equal(e.requests.length,first+1);assert.equal(e.request().get('pan'),'40,0','measured from the last rendered view');
+ assert.equal(e.requests.length,first+1);assert.equal(panOffset(e),'40,0','measured from the last rendered view');
 });
 test('a render that arrives mid-drag keeps the slide and measures the rest from the new view',t=>{
  const e=draggableEditor(t);
@@ -405,7 +460,7 @@ test('a render that arrives mid-drag keeps the slide and measures the rest from 
  assert.equal(tf(e),'translate(10px,0px)','the image under the pointer does not jump');
  assert.equal(e.$('#mapOutput').hasClass('mapper-panned'),true,'still clipped while the pointer drags');
  drag(e,'pointermove',120,100);drag(e,'pointerup',120,100);
- assert.equal(e.request().get('pan'),'20,0');
+ assert.equal(panOffset(e),'20,0');
 });
 test('Escape during a second drag returns to the pending slide and not to the original place',t=>{
  const e=draggableEditor(t),before=e.requests.length;
@@ -426,17 +481,17 @@ test('one wheel notch up zooms 1.4x around the pointer in a single render',async
  assert.equal(tf(e),'translate(-120px,-60px) scale(1.4)','the image scales at once around the pointer');
  assert.equal(e.requests.length,before,'nothing is rendered until the wheel settles');
  await settled(e);
- assert.equal(e.requests.length,before+1);assert.equal(e.request().get('view_rect'),'85.71,42.86,728.57,364.29');assert.equal(e.request().get('pan'),'');
+ assert.equal(e.requests.length,before+1);assert.equal(sourceRect(e),'85.71,42.86,728.57,364.29');assert.equal(e.request().get('pan'),'');
 });
 test('fast notches add up into one render and keep the same point under the pointer',async t=>{
  const e=wheelEditor(t),before=e.requests.length;
  wheel(e,-100,300,150);wheel(e,-100,300,150);wheel(e,-100,300,150);await settled(e);
- assert.equal(e.requests.length,before+1);assert.equal(e.request().get('view_rect'),'190.67,95.34,518.66,259.33');
+ assert.equal(e.requests.length,before+1);assert.equal(sourceRect(e),'190.67,95.34,518.66,259.33');
 });
 test('a notch down zooms out 1.4x and asks for a view larger than the old map',async t=>{
  const e=wheelEditor(t);
  wheel(e,100,450,225);await settled(e);
- assert.equal(e.request().get('view_rect'),'-180,-90,1080,540');
+ assert.equal(sourceRect(e),'-180,-90,1080,540');
 });
 for (const delta of [-120,120,-240,240]) {
  test(`Chromium wheel delta ${delta} previews the exact settled zoom`,async t=>{
@@ -454,7 +509,7 @@ test('three Chromium notches stay three steps and keep the preview stable when a
  assert.ok(Math.abs(e.$('#mapOutputImage').data('shownView').s-Math.pow(1.4,3))<1e-12);
  const preview=tf(e);e.render('-95,-55,-35,15');assert.equal(tf(e),preview);
  e.p.settleWheel();assert.equal(tf(e),preview);
- assert.equal(e.request().get('view_rect'),'190.67,95.34,518.66,259.33');
+ assert.equal(sourceRect(e),'190.67,95.34,518.66,259.33');
 });
 for (const direction of [-1,1]) {
  test(`Zen 108-unit notches keep their count in direction ${direction}`,async t=>{
@@ -478,7 +533,7 @@ for (const loggedFirst of [false,true]) {
   e.$('#mapOutputImage')[0].dispatchEvent(event);
   assert.equal(tf(e),'translate(-120px,-60px) scale(1.4)');
   const preview=tf(e);await settled(e);assert.equal(tf(e),preview);
-  assert.equal(e.request().get('view_rect'),'85.71,42.86,728.57,364.29');
+  assert.equal(sourceRect(e),'85.71,42.86,728.57,364.29');
  });
 }
 for(const delta of [-3,3,-6,6]){
@@ -491,28 +546,28 @@ for(const delta of [-3,3,-6,6]){
 test('small pinch events use the same steps in the preview and settled view',async t=>{
  const e=wheelEditor(t);
  wheel(e,-30,300,150,{ctrlKey:true});wheel(e,-30,300,150,{ctrlKey:true});
- assert.equal(tf(e),'translate(-120px,-60px) scale(1.4)');
+ assert.ok(Math.abs(e.$('#mapOutputImage').data('shownView').s-Math.pow(1.4,60/34))<1e-12);
  const preview=tf(e);await settled(e);assert.equal(tf(e),preview);
 });
-test('trackpad crumbs below one notch put the image back without a render',async t=>{
+test('fractional trackpad zoom settles without snapping to a notch',async t=>{
  const e=wheelEditor(t),before=e.requests.length;
  wheel(e,-10,300,150,{ctrlKey:true});wheel(e,-15,300,150,{ctrlKey:true});
- assert.equal(e.$('#mapOutputImage').data('shownView').s,1);await settled(e);
- assert.equal(e.requests.length,before);assert.equal(tf(e),'');
+ assert.ok(e.$('#mapOutputImage').data('shownView').s>1);const preview=tf(e);await settled(e);
+ assert.equal(e.requests.length,before+1);assert.equal(tf(e),preview);
 });
 test('a wheel zoom during a pending pan combines with it instead of jumping back',async t=>{
  const e=wheelEditor(t);
- slide(e,[100,100],[130,100]);assert.equal(e.request().get('pan'),'30,0');
+ slide(e,[100,100],[130,100]);assert.equal(panOffset(e),'30,0');
  wheel(e,-100,300,150);assert.equal(tf(e),'translate(-78px,-60px) scale(1.4)');
  await settled(e);
- assert.equal(e.request().get('view_rect'),'55.71,42.86,698.57,364.29');assert.equal(e.request().get('pan'),'','the pan is folded into the view, not sent twice');
+ assert.equal(sourceRect(e),'55.71,42.86,698.57,364.29');assert.equal(e.request().get('pan'),'','the pan is folded into the view, not sent twice');
 });
 test('a render that lands mid-wheel keeps the zoom under the pointer and measures from the new view',async t=>{
  const e=wheelEditor(t);
  slide(e,[100,100],[130,100]);e.p.vars.wheelSettleMs=1000;
  wheel(e,-100,300,150);e.render('-95,-55,-35,15');
  assert.equal(tf(e),'translate(-120px,-60px) scale(1.4)');
- e.p.settleWheel();assert.equal(e.request().get('view_rect'),'85.71,42.86,728.57,364.29');
+ e.p.settleWheel();assert.equal(sourceRect(e),'85.71,42.86,728.57,364.29');
 });
 test('the wheel does nothing while the crop, zoom or query tool is active',async t=>{
  const e=wheelEditor(t),before=e.requests.length;
@@ -522,6 +577,116 @@ test('the wheel does nothing while the crop, zoom or query tool is active',async
 });
 test('arrow pans and other zooms clear a pending view so the server never gets both',async t=>{
  const e=wheelEditor(t);
- wheel(e,-100,300,150);await settled(e);assert.notEqual(e.request().get('view_rect'),'');
- e.p.mapPan('right');assert.equal(e.request().get('view_rect'),'');assert.equal(e.request().get('pan'),'right');
+ wheel(e,-100,300,150);await settled(e);assert.equal(sourceRect(e),'85.71,42.86,728.57,364.29');
+ e.p.mapPan('right');assert.equal(panOffset(e),'-72,0');assert.equal(e.request().get('view_rect'),'');
+});
+
+test('a cold relief overview and its refinement share a single history entry',t=>{
+ const e=viewportEditor(t);
+ e.$('#form-mapper').append('<input name="layers[relief]" value="on">');
+ e.p.showMap();
+ assert.equal(e.request().get('inline_preview'),'1');
+ assert.equal(e.request().get('prefer_fast_relief'),'1');
+ const overview={size:[900,450],rendered_bbox:'-90,-60,-30,10',rendered_projection:'epsg:4326',rendered_rotation:0,mapOutputImage:'overview.png',detailed_pending:true};
+ e.requests.at(-1).success(overview);e.loaded();
+ assert.equal(e.request().has('prefer_fast_relief'),false);
+ assert.equal(e.$('#mapOutputImage').attr('src'),'overview.png');
+ e.requests.at(-1).success({...overview,mapOutputImage:'detail.png',detailed_pending:false});e.loaded();
+ assert.equal(e.$('#mapOutputImage').attr('src'),'detail.png');
+ assert.equal(e.p.vars.recentViews.length,0);
+ assert.equal(e.p.storageType('do-').length,1);
+});
+
+test('a decoded superseded image cannot replace the visible map after a newer failure',t=>{
+ const e=draggableEditor(t),image=e.$('#mapOutputImage').attr('src');
+ e.p.mapPan('right');e.respond('-80,-60,-20,10');
+ e.p.mapPan('up');e.requests.at(-1).error({},'error');e.loaded();
+ assert.equal(e.$('#mapOutputImage').attr('src'),image);
+ assert.equal(e.$('#bbox_map').val(),'-90,-60,-30,10');
+});
+
+test('binary json converter decodes JSON error buffers as well as inline previews',t=>{
+ const e=viewportEditor(t);
+ e.p.showMap();
+ const convert=e.requests.at(-1).converters['binary json'];
+ const payload=new TextEncoder().encode(JSON.stringify({error:'Bad map projection'})).buffer;
+ assert.equal(convert(payload).error,'Bad map projection');
+});
+
+test('gestures before the first picture loads are safely ignored',t=>{
+ const e=draggableEditor(t);
+ e.p.vars.picture=null;
+ const before=e.requests.length;
+ slide(e,[100,100],[180,100]);
+ e.p.dblclickZoom(e.$('#mapOutputImage')[0],{clientX:200,clientY:150,shiftKey:false});
+ assert.equal(e.requests.length,before);
+});
+
+test('wheel delta clamps at six notches so zooming back reverses immediately',async t=>{
+ const e=wheelEditor(t);
+ for(let i=0;i<10;i++)wheel(e,-100,300,150);
+ wheel(e,100,300,150);
+ assert.ok(Math.abs(e.$('#mapOutputImage').data('shownView').s-Math.pow(1.4,5))<1e-9);
+ await settled(e);
+});
+
+test('clearZone restores distinct default colours on empty layers',t=>{
+ const e=finish(t,editor());
+ for(let i=0;i<3;i++)e.$('#fieldSetsPoints').append(`<div class="form-item fieldset-points"><input class="m-mapTitle" name="coords[${i}][title]" value=""><textarea name="coords[${i}][data]"></textarea><input class="colorPicker" name="coords[${i}][color]" value="1 2 3"></div>`);
+ e.p.bindLayerDefaults();
+ e.$('#fieldSetsPoints input.colorPicker').eq(1).data('chosen',true).val('9 9 9');
+ e.p.clearZone(e.$('#fieldSetsPoints').children());
+ const colours=Array.from(e.$('#fieldSetsPoints input.colorPicker'),n=>n.value);
+ assert.equal(new Set(colours).size,3);
+});
+
+test('Classic preview layout clamps actionsBar to container, positions mapTools beside custom sizes, and resets on New/Rebuild',t=>{
+ const e=viewportEditor(t);
+ Object.defineProperty(e.w.document.documentElement,'clientWidth',{value:1733});
+ Object.defineProperty(e.w.document.documentElement,'clientHeight',{value:1029});
+ e.$('body').append('<div id="map-preview"><div id="mapWrapper"><div id="actionsBar"></div><div id="map"><div id="mapToolsCollapse"><a href="#">Toggle</a></div></div><div id="mapTools"></div></div></div><div id="origin-selector"></div>');
+ // Mock #mapWrapper innerWidth (1715px inside padded page chrome).
+ e.$.fn.innerWidth=function(){return this[0]&&this[0].id==='mapWrapper'?1715:0;};
+
+ // Wide Slide size (1314x740) fits next to #mapTools on a 1715px container without collapsing it.
+ e.p.restorePreviewWidth(1314,740);
+ assert.equal(e.$('#mapToolsCollapse').hasClass('mapTools-collapsed'),false);
+ assert.equal(e.$('#mapTools').css('left'),'1334px');
+ assert.equal(e.$('#actionsBar').width(),1324);
+
+ // Narrow One column size (440x372) keeps actionsBar >= 520px and slides #mapTools next to it.
+ e.p.restorePreviewWidth(440,372);
+ assert.equal(e.$('#mapToolsCollapse').hasClass('mapTools-collapsed'),false);
+ assert.equal(e.$('#actionsBar').width(),520);
+ assert.equal(e.$('#mapTools').css('left'),'540px');
+
+ // Expanded / oversized size never lets actionsBar exceed #mapWrapper (1715px) and keeps toggle reachable.
+ e.p.restorePreviewWidth(1800,1000);
+ assert.equal(e.$('#mapToolsCollapse').hasClass('mapTools-collapsed'),true);
+ assert.equal(e.$('#actionsBar').width(),1715);
+ assert.equal(e.$('#mapToolsCollapse').css('left'),'1689px');
+
+ // Clicking New resets size, expands #mapTools, clears Beta full-screen flag, and Rebuild clears origin.
+ e.w.localStorage.setItem('simplemappr.canvas.screen',JSON.stringify({w:900,h:450}));
+ e.$('#origin').val('-96');e.$('#origin-selector').show();
+ e.p.mapNew();
+ assert.equal(e.$('#width').val(),'900');assert.equal(e.$('#height').val(),'450');
+ assert.equal(e.$('#mapToolsCollapse').hasClass('mapTools-collapsed'),false);
+ assert.equal(e.$('#origin').val(),'');assert.equal(e.$('#origin-selector').css('display'),'none');
+ assert.equal(e.w.localStorage.getItem('simplemappr.canvas.screen'),null);
+});
+
+test('Classic startup migrates legacy Beta full-screen dimensions back to 900x450 while preserving Beta screen preference',t=>{
+ const e=viewportEditor(t);
+ e.$('body').append('<div id="map-preview"><div id="mapWrapper"><div id="actionsBar"></div><div id="map"><div id="mapToolsCollapse"><a href="#">Toggle</a></div></div><div id="mapTools"></div></div></div>');
+ e.w.SimpleMapprStorage.current({schema_version:1,projection:'epsg:4326',projection_map:'epsg:4326',bbox_map:'-140,15,-50,68',bbox_rubberband:'100,100,1500,800',width:1733,height:1029,layers:{countries:'on',relief:'on'}});
+ e.w.localStorage.setItem('simplemappr.canvas.screen','1733x1029');
+ e.p.vars.storageInitialized=false;
+ e.p.bindStorage();
+ assert.equal(e.$('#width').val(),'900');
+ assert.equal(e.$('#height').val(),'450');
+ assert.equal(e.$('#bbox_rubberband').val(),'');
+ assert.equal(e.$('#mapToolsCollapse').hasClass('mapTools-collapsed'),false);
+ assert.deepEqual(JSON.parse(e.w.localStorage.getItem('simplemappr.canvas.screen')),{w:900,h:450});
+ assert.deepEqual([e.w.SimpleMapprStorage.current().width,e.w.SimpleMapprStorage.current().height],[900,450],'migrated dimensions persist immediately before async render completes');
 });

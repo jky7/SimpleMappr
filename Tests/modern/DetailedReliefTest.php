@@ -1,6 +1,7 @@
 <?php
 use PHPUnit\Framework\TestCase;
 use SimpleMappr\DetailedRelief;
+use SimpleMappr\RenderedImage;
 use SimpleMappr\ReliefTileCache;
 
 final class DetailedReliefTest extends TestCase
@@ -242,6 +243,88 @@ final class DetailedReliefTest extends TestCase
         } finally {
             foreach (glob($directory.'/*') as $path) { unlink($path); }
             rmdir($directory);
+        }
+    }
+
+    public function testCompiledTileBakerMatchesPhpPixelForPixelAndRejectsBadInputs(): void
+    {
+        // Built with SIMPLEMAPPR_NATIVE_HELPERS=0 the helpers must be absent, and the rest of this test covers the PHP fallback.
+        $native=getenv('SIMPLEMAPPR_NATIVE_HELPERS')!=='0';
+        self::assertSame($native,is_executable(DetailedRelief::BAKER),'The C tile baker must match the build switch.');
+        self::assertSame($native,RenderedImage::hasPreviewEncoder(),'The C preview encoder must match the build switch.');
+        // Exercise all 256 palette indices (x=0..255) across all 256 grey levels (y=0..255) plus a blank ocean tile.
+        $gradGreyImg=imagecreatetruecolor(256,256);
+        for ($y=0;$y<256;$y++) {
+            $col=imagecolorallocate($gradGreyImg,$y,$y,$y);
+            imageline($gradGreyImg,0,$y,255,$y,$col);
+        }
+        ob_start();imagejpeg($gradGreyImg,null,95);$gradGrey=ob_get_clean();imagedestroy($gradGreyImg);
+        $allIndex=$this->indexPng(static function ($image): void {
+            for ($y=0;$y<256;$y++) { for ($x=0;$x<256;$x++) { imagesetpixel($image,$x,$y,$x); } }
+        });
+        $blankIndex=$this->indexPng();
+
+        $pairs=[
+            'colour-10-1-1.png'=>[$gradGrey,$allIndex],
+            'colour-10-1-2.png'=>[$gradGrey,$blankIndex],
+            'colour-10-1-3.png'=>[$this->jpeg(),$allIndex],
+            'colour-10-1-4.png'=>[$gradGrey,$allIndex],
+        ];
+        $cOut=DetailedRelief::bakeColourTileBatch($pairs);
+        $phpOut=DetailedRelief::bakeColourTileBatch($pairs,'');
+        self::assertSame(array_keys($pairs),array_keys($cOut));
+        foreach ($pairs as $name=>$_) {
+            self::assertTrue(ReliefTileCache::validColour($cOut[$name]));
+            $ci=imagecreatefromstring($cOut[$name]);
+            $pi=imagecreatefromstring($phpOut[$name]);
+            $diffs=0;
+            for ($y=0;$y<256;$y++) {
+                for ($x=0;$x<256;$x++) {
+                    if (imagecolorat($ci,$x,$y)!==imagecolorat($pi,$x,$y)) { $diffs++; }
+                }
+            }
+            imagedestroy($ci);imagedestroy($pi);
+            self::assertSame(0,$diffs,"C baker differed from PHP reference on $name");
+        }
+
+        // Blank tile produced by C baker is recognized as emptyColourTile.
+        $tmp=tempnam(sys_get_temp_dir(),'cbake');
+        try {
+            file_put_contents($tmp,$cOut['colour-10-1-2.png']);
+            self::assertTrue(DetailedRelief::emptyColourTile($tmp));
+        } finally { @unlink($tmp); }
+
+        // Corrupt JPEG and wrong-type (truecolor) index PNG must fail cleanly.
+        foreach ([[ 'bad-jpeg', $allIndex ], [ $gradGrey, $cOut['colour-10-1-1.png'] ]] as $bad) {
+            try {
+                DetailedRelief::bakeColourTileBatch(['colour-10-0-0.png'=>$bad]);
+                self::fail('C baker accepted invalid tile input.');
+            } catch (RuntimeException $e) {
+                self::assertSame(503,$e->getCode());
+            }
+        }
+
+        // ReliefTileCache::fill(..., ['colour']) bakes missing colour tiles from disk-cached grey+index pairs.
+        $dir=sys_get_temp_dir().'/relief-fill-colour-'.bin2hex(random_bytes(8));mkdir($dir);
+        try {
+            $greyBytes=$gradGrey;$idxBytes=$allIndex;
+            $cache=new class($greyBytes,$idxBytes) extends ReliefTileCache {
+                public array $requested=[];
+                public function __construct(private string $g,private string $i) {}
+                protected function download(array $names,string $directory,array $protected,float $deadline): void {
+                    $this->requested=$names;
+                    foreach ($names as $n) { $this->publish($directory,$n,str_starts_with($n,'index-')?$this->i:$this->g,$protected); }
+                }
+            };
+            $plan=['zoom'=>1,'x0'=>0,'x1'=>1,'y0'=>0,'y1'=>0];
+            $cache->fill($plan,$dir,['colour']);
+            self::assertCount(4,$cache->requested);
+            self::assertTrue(ReliefTileCache::cachedTile($dir.'/colour-1-0-0.png','colour-1-0-0.png'));
+            self::assertTrue(ReliefTileCache::cachedTile($dir.'/colour-1-1-0.png','colour-1-1-0.png'));
+            self::assertTrue(ReliefTileCache::validColour(file_get_contents($dir.'/colour-1-0-0.png')));
+        } finally {
+            foreach (glob($dir.'/{*,.*}',GLOB_BRACE) ?: [] as $p) { if (is_file($p) || is_link($p)) { unlink($p); } }
+            rmdir($dir);
         }
     }
 

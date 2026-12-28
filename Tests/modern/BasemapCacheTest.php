@@ -80,7 +80,7 @@ final class BasemapCacheTest extends TestCase
         $warmLambert = $this->renderBytes($lambertBase, $cache);
         self::assertFalse($warmLambert['hit']);
         $cachedLambert = $this->renderBytes($lambertOverlays, $cache);
-        self::assertTrue($cachedLambert['hit'], 'PNG download/preview should reuse the basemap warmed by a JPG preview.');
+        self::assertTrue($cachedLambert['hit'], 'PNG render should reuse the basemap warmed by a JPG render.');
         $directLambert = $this->renderBytes($lambertOverlays);
         self::assertSame($directLambert['bytes'], $cachedLambert['bytes'], 'Lambert basemap hit with regions and points must be byte-identical.');
 

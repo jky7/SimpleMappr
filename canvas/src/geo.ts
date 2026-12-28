@@ -1,3 +1,5 @@
+import { groundMapping, boundsAt, degrees } from './pictures';
+export { boundsAt, panned, zoomed } from './pictures';
 import proj4, { type Converter } from 'proj4';
 import { config } from './config';
 import { ORIGINS } from './document';
@@ -29,11 +31,8 @@ export type Mapping = {
   toGround: (x: number, y: number) => XY; fromGround: (X: number, Y: number) => XY;
 };
 export function mapping(f: Frame): Mapping {
-  const [x0, y0, x1, y1] = f.bbox.split(',').map(Number), c = converter(f.projection, f.origin);
-  const cs = Math.max((x1 - x0) / (f.w - 1), (y1 - y0) / (f.h - 1)), cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
-  const t = f.rotation * Math.PI / 180, cos = Math.cos(t), sin = Math.sin(t), half = f.rotation ? 0 : .5;
-  const fromGround = (X: number, Y: number): XY => { const dx = (X - cx) / cs, dy = -(Y - cy) / cs; return [f.w / 2 + dx * cos - dy * sin - half, f.h / 2 + dx * sin + dy * cos - half]; };
-  const toGround = (x: number, y: number): XY => { const u = x + half - f.w / 2, v = y + half - f.h / 2; return [cx + (u * cos + v * sin) * cs, cy - (-u * sin + v * cos) * cs]; };
+  const c = converter(f.projection, f.origin);
+  const { cs, cx, cy, fromGround, toGround } = groundMapping(f);
   return {
     cs, cx, cy, fromGround, toGround,
     toPixel: (lon, lat) => { try { const [X, Y] = c.forward([lon, lat]); return Number.isFinite(X) && Number.isFinite(Y) ? fromGround(X, Y) : null; } catch { return null; } },
@@ -41,28 +40,11 @@ export function mapping(f: Frame): Mapping {
   };
 }
 
-const degrees = (projection: string) => projection === 'epsg:4326';
-/** Bounds for a map centred on a ground position at a ground size per pixel, in the server's own number format. */
-export function boundsAt(f: Frame, cx: number, cy: number, cs: number): string {
-  const [min, max, X, Y] = degrees(f.projection) ? [2e-5, 1.2, 180, 90] : [2, 1.3e5, 2e7, 2e7];
-  cs = Math.min(max, Math.max(min, cs)); cx = Math.min(X, Math.max(-X, cx)); cy = Math.min(Y, Math.max(-Y, cy));
-  const hw = cs * (f.w - 1) / 2, hh = cs * (f.h - 1) / 2;
-  return [cx - hw, cy - hh, cx + hw, cy + hh].map(n => n.toFixed(10)).join(',');
-}
-export function panned(f: Frame, dx: number, dy: number): string {
-  const m = mapping(f), h = f.rotation ? 0 : .5, [x, y] = m.toGround(f.w / 2 - dx - h, f.h / 2 - dy - h);
-  return boundsAt(f, x, y, m.cs);
-}
 /** The same place in the middle at the same scale, measured from another central longitude. */
 export function recentred(f: Frame, origin: string): string | null {
   const m = mapping(f), to = { ...f, origin };
   if (origin === f.origin) return boundsAt(to, m.cx, m.cy, m.cs);
   try { const [X, Y] = converter(f.projection, origin).forward(converter(f.projection, f.origin).inverse([m.cx, m.cy])); return Number.isFinite(X) && Number.isFinite(Y) ? boundsAt(to, X, Y, m.cs) : null; } catch { return null; }
-}
-/** Zooms by k, keeping the place under pixel (x, y) where it is. */
-export function zoomed(f: Frame, k: number, x = f.w / 2 - (f.rotation ? 0 : .5), y = f.h / 2 - (f.rotation ? 0 : .5)): string {
-  const m = mapping(f), [gx, gy] = m.toGround(x, y);
-  return boundsAt(f, gx - (gx - m.cx) / k, gy - (gy - m.cy) / k, m.cs / k);
 }
 /** Bounds that show all these places with a margin. A single place gets a regional view. */
 export function fitted(f: Frame, places: XY[], margin = .12): string | null {

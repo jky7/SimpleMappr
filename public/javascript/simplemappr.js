@@ -41,7 +41,7 @@ var SimpleMappr = (function($, window, document) {
       baseUrl: '',
       active: false,
       maxTextareaCount: 10,
-      undoSize: 10,
+      undoSize: 20,
       csrfToken: "",
       downloadTimeout: 90000,
       storageScope: "guest",
@@ -54,8 +54,13 @@ var SimpleMappr = (function($, window, document) {
       newWKTCount        : 0,
       zoom               : true,
       renderRequest      : null,
+      openedMap          : null,
+      documentStart      : 0,
       renderSequence     : 0,
+      editVersion        : 0,
       renderedMap        : null,
+      recentViews        : [],
+      previewStyle       : null,
       fillColor          : "",
       jCropType          : "zoom",
       cropUpdated        : false,
@@ -430,6 +435,7 @@ var SimpleMappr = (function($, window, document) {
       $('#gridspace').prop("checked", true);
       $('#mapTitle').html('');
       $('#m-mapSaveTitle').val('');
+      this.startDocument(null);
       $('#file-name').val('');
       $('#actionsBar').find('a.toolsEmbed').css({display:'none'});
       $('#border_thickness').val(1.25);
@@ -438,6 +444,12 @@ var SimpleMappr = (function($, window, document) {
         self.clearZone($(this).parent().prev().prev().children());
       });
       this.resetJbbox();
+      $('#width').val('900');
+      $('#height').val('450');
+      this.vars.fullWindow = false;
+      this.restorePreviewWidth(900, 450);
+      try { window.localStorage.removeItem('simplemappr.canvas.screen'); } catch (error) {}
+      if (this.refreshLayerColors) { this.refreshLayerColors(); }
       this.mapRebuild();
     },
 
@@ -449,10 +461,12 @@ var SimpleMappr = (function($, window, document) {
     mapRebuild: function() {
       var self = this;
 
-      $.each(['bbox_map', 'projection_map', 'origin_map', 'bbox_rubberband', 'rotation', 'pan'], function(key, value) {
+      $.each(['bbox_map', 'projection_map', 'origin', 'origin_map', 'bbox_rubberband', 'rotation', 'pan'], function(key, value) {
         self.unusedVariables(key);
         $('#' + value).val('');
       });
+      $('#origin-selector').hide();
+      this.vars.angleStart = null;
       this.setRotation();
       $('#projection')[0].selectedIndex = 0;
       this.showMap();
@@ -463,9 +477,7 @@ var SimpleMappr = (function($, window, document) {
 
       $('#wheel-overlay').on('click', 'a.arrows', function(e) {
         e.preventDefault();
-        $('#pan').val($(this).attr("data-pan"));
-        self.resetJbbox();
-        self.showMap();
+        self.mapPan($(this).attr('data-pan'));
 
       });
     },
@@ -479,7 +491,7 @@ var SimpleMappr = (function($, window, document) {
       this.vars.pendingView = {x: 0, y: 0, s: 1};
       this.vars.pointerDrag = null;
       this.vars.wheelZoom = null;
-      if (this.vars.wheelSettleMs === undefined) { this.vars.wheelSettleMs = 300; }
+      if (this.vars.wheelSettleMs === undefined) { this.vars.wheelSettleMs = 110; }
 
       function finish(event, commit) {
         var drag = self.vars.pointerDrag;
@@ -495,7 +507,7 @@ var SimpleMappr = (function($, window, document) {
       image.on('dragstart.simplemapprPan', function(event) { event.preventDefault(); });
       image.on('pointerdown.simplemapprPan', function(event) {
         var e = event.originalEvent || event;
-        if (e.button !== 0 || e.pointerType === 'touch' || map.find('div.jcrop-holder').length || self.vars.pointerDrag) { return; }
+        if (e.button !== 0 || e.pointerType === 'touch' || !self.vars.picture || map.find('div.jcrop-holder').length || self.vars.pointerDrag) { return; }
         if (self.vars.wheelZoom) { self.settleWheel(); }
         var view = self.vars.pendingView;
         self.vars.pointerDrag = {id: e.pointerId, x: e.clientX, y: e.clientY, active: false, last: {x: 0, y: 0}, base: {x: view.x, y: view.y, s: view.s}, frame: self.viewFrame()};
@@ -521,20 +533,16 @@ var SimpleMappr = (function($, window, document) {
       // Scrolling over the map zooms 1.4x per notch around the pointer. The image scales at once and one render is
       // sent when the wheel settles; trackpad pinches arrive as small Ctrl+wheel steps and add up the same way.
       map[0].addEventListener('wheel', function(event) {
-        if (event.target !== image[0] || self.vars.pointerDrag || map.find('div.jcrop-holder').length) { return; }
+        if (event.target !== image[0] || self.vars.pointerDrag || !self.vars.picture || map.find('div.jcrop-holder').length) { return; }
         event.preventDefault();
         // Read the unit before the value: Firefox otherwise exposes compatibility pixel deltas.
-        var mode = event.deltaMode, wheel = self.vars.wheelZoom, unit = mode === 1 ? 33 : (mode === 2 ? 450 : 1);
+        var steps = MapCore.wheelSteps(event), wheel = self.vars.wheelZoom;
         if (!wheel) {
           var view = self.vars.pendingView;
           wheel = self.vars.wheelZoom = {delta: 0, base: {x: view.x, y: view.y, s: view.s}, frame: self.viewFrame(), anchor: {x: 0, y: 0}, timer: null};
           self.holdFrame(wheel.frame);
         }
-        var delta = event.deltaY * unit;
-        // Mouse notches vary by browser (100, 108 or 120 pixels); normalize each before accumulating.
-        if (!event.ctrlKey && mode === 1 && delta !== 0) { delta = Math.sign(delta) * 100; }
-        if (!event.ctrlKey && mode === 0 && Math.abs(delta) >= 100) { delta = Math.sign(delta) * Math.round(Math.abs(delta) / 100) * 100; }
-        wheel.delta = Math.max(-600, Math.min(600, wheel.delta + delta));
+        wheel.delta = Math.max(-6, Math.min(6, wheel.delta + steps));
         var origin = self.frameOrigin();
         wheel.anchor = {x: event.clientX - origin.x, y: event.clientY - origin.y};
         self.showView(self.zoomedView(wheel.base, wheel.anchor, self.wheelScale(wheel)));
@@ -544,7 +552,7 @@ var SimpleMappr = (function($, window, document) {
     },
 
     wheelScale: function(wheel) {
-      return Math.pow(1.4, Math.round(-wheel.delta / 100));
+      return MapCore.wheelScale(wheel.delta);
     },
 
     settleWheel: function() {
@@ -575,8 +583,53 @@ var SimpleMappr = (function($, window, document) {
       return {x: box.left - shown.x, y: box.top - shown.y};
     },
 
+    // Keep the rendered style separate from the viewport and from later form edits.
+    viewStyle: function(doc) {
+      var style = Object.assign({}, doc);
+      ['bbox_map', 'bbox_rubberband', 'projection_map', 'origin_map', 'output'].forEach(function(key) { delete style[key]; });
+      style.rotation = Number(style.rotation) || 0;
+      return JSON.stringify(style);
+    },
+
+    rememberView: function(data, style, decoded) {
+      var w = Number(data.size[0]), h = Number(data.size[1]);
+      var frame = {w: w, h: h, bbox: data.rendered_bbox || '', projection: data.rendered_projection,
+        origin: data.rendered_origin === false ? '' : String(data.rendered_origin ?? ''), rotation: Number(data.rendered_rotation) || 0};
+      var picture = {src: data.mapOutputImage, w: w, h: h, frame: frame, interim: data.detailed_pending,
+        scale: (decoded || this.vars.mapOutputImage[0]).naturalWidth / w || 1};
+      var saved = MapCore.rememberFrame(this.vars.recentViews, this.vars.picture, picture, !!style && style === this.vars.previewStyle);
+      this.vars.previewStyle = style;
+      this.vars.picture = picture;
+      this.vars.mapOutput[0].style.setProperty('--map-height', h + 'px');
+      $('#mapWrapper').css('min-height', Math.max(455, h + 68) + 'px');
+      $('#map-preview').css('min-height', Math.max(510, h + 90) + 'px');
+      this.vars.recentViews = saved.recent;
+      if (this.vars.around) { this.releasePreview(this.vars.around.src); this.vars.around = null; }
+      this.vars.mapOutput.children('.previous-view').remove();
+      var self = this;
+      saved.evicted.forEach(function(url) { self.releasePreview(url); });
+    },
+
     showView: function(view) {
-      this.vars.mapOutputImage.data('shownView', view).css('transform', 'translate(' + view.x + 'px,' + view.y + 'px)' + (view.s === 1 ? '' : ' scale(' + view.s + ')'));
+      var image = this.vars.mapOutputImage, current = this.vars.picture;
+      if (current) {
+        var frame = current.frame, ground = MapCore.groundMapping(frame);
+        var moving = {cs: ground.cs / view.s, fromGround: function(x, y) {
+          var point = ground.fromGround(x, y), half = frame.rotation ? 0 : 0.5;
+          return [view.x + (point[0] + half) * view.s - half, view.y + (point[1] + half) * view.s - half];
+        }};
+        var recent = this.vars.around ? [this.vars.around].concat(this.vars.recentViews) : this.vars.recentViews;
+        var visible = MapCore.visibleRecent(recent, frame, moving);
+        var nodes = this.vars.mapOutput.children('.previous-view');
+        visible.forEach(function(item, i) {
+          var node = nodes[i] || $('<img class="previous-view" alt="">').insertBefore(image)[0];
+          if (node.getAttribute('src') !== item.p.src) { node.src = item.p.src; }
+          node.width = item.p.w; node.height = item.p.h;
+          node.style.transform = 'translate(' + item.at.left + 'px,' + item.at.top + 'px) scale(' + item.at.k + ')';
+        });
+        nodes.slice(visible.length).remove();
+      }
+      image.data('shownView', view).css('transform', 'translate(' + view.x + 'px,' + view.y + 'px)' + (view.s === 1 ? '' : ' scale(' + view.s + ')'));
     },
 
     holdFrame: function(frame) {
@@ -588,15 +641,13 @@ var SimpleMappr = (function($, window, document) {
       this.showView(view);
     },
 
-    // Send the view as a pixel offset when only the position changed, or as the rectangle of the last rendered
-    // view that should fill the map when it was also zoomed.
+    // Send the same absolute viewport as Beta. Leave the committed form alone until the image loads.
     commitView: function(view, frame) {
+      if (!this.vars.picture) { this.clearPanOffset(); return; }
       this.vars.pendingView = view;
-      if (view.s === 1) { this.mapPan(Math.round(view.x * frame.scale) + ',' + Math.round(view.y * frame.scale)); return; }
-      var round = function(value) { return Math.round(value * frame.scale * 100) / 100; };
-      $('#pan').val('');
-      $('#view_rect').val([round(-view.x / view.s), round(-view.y / view.s), round((frame.width - view.x) / view.s), round((frame.height - view.y) / view.s)].join(','));
-      this.resetAndBuild();
+      var bbox = MapCore.transformed(this.vars.picture.frame, view.x * frame.scale, view.y * frame.scale, view.s);
+      this.resetJbbox();
+      this.showMap(undefined, bbox);
     },
 
     // Called when a render has replaced the image or failed. A drag or wheel zoom already under way on the new
@@ -610,14 +661,16 @@ var SimpleMappr = (function($, window, document) {
         this.vars.mapOutput.css({width: image.width() + 'px', height: image.height() + 'px'});
         return;
       }
+      this.vars.mapOutput.children('.previous-view').remove();
       image.removeData('shownView').css('transform', '');
       this.vars.mapOutput.removeClass('mapper-panned mapper-panning').css({width: '', height: ''});
     },
 
     mapPan: function(dir) {
-      $('#view_rect').val('');
-      $('#pan').val(dir);
-      this.resetAndBuild();
+      var step = {left: [1, 0], right: [-1, 0], up: [0, 1], down: [0, -1]}[dir];
+      var frame = this.viewFrame();
+      if (!step || !this.vars.picture) { return; }
+      this.commitView({x: step[0] * frame.width * 0.08, y: step[1] * frame.height * 0.08, s: 1}, frame);
     },
 
     mapList: function() {
@@ -725,6 +778,7 @@ var SimpleMappr = (function($, window, document) {
         window.SimpleMapprStorage.deleteKey(curr_key);
         window.SimpleMapprStorage.set("un" + curr_key, curr_data);
         window.SimpleMapprStorage.current(prev_data);
+        self.crossDocuments(prev_key);
         self.toggleRedo(true);
         self.toggleUndo(index.length > 2);
       }
@@ -736,7 +790,8 @@ var SimpleMappr = (function($, window, document) {
       var self           = this,
           undo_index     = this.storageType("undo"),
           undo_key       = "",
-          undo_data      = {};
+          undo_data      = {},
+          curr_key       = this.storageType("do").pop();
 
       if(undo_index.length === 0) { return; }
 
@@ -746,6 +801,7 @@ var SimpleMappr = (function($, window, document) {
       function commitHistory() {
         window.SimpleMapprStorage.deleteKey(undo_key);
         window.SimpleMapprStorage.set(undo_key.substring(2), undo_data);
+        self.crossDocuments(curr_key);
         self.toggleUndo(true);
         self.toggleRedo(undo_index.length > 0);
       }
@@ -763,14 +819,13 @@ var SimpleMappr = (function($, window, document) {
         });
       }
       self.showSpinner();
-      var previewDoc = Object.assign({}, document, {output: self.previewOutput(document.layers)});
-      self.postData($.param(previewDoc), {map: document}, function(renderedDocument) {
+      self.postData($.param(document), {map: document, history: true}, function(renderedDocument) {
         self.loadInputs(self.prepareInputs(renderedDocument));
-        self.restorePreviewWidth(renderedDocument.width);
+        self.restorePreviewWidth(renderedDocument.width, renderedDocument.height);
         commitHistory();
       }, function() {
         self.resetFormValues(previousView);
-        self.drawMap(previousView, {map: previousDocument});
+        self.drawMap(previousView, {map: previousDocument}, undefined, undefined, self.viewStyle(previousDocument));
         self.drawLegend(); self.drawScalebar(); self.showBadPoints(); self.showBadDrawings();
       });
     },
@@ -830,6 +885,18 @@ var SimpleMappr = (function($, window, document) {
       });
 
       $('#origin').on('blur', function(e) {
+        if (self.missingFieldSetTitle()) {
+          e.preventDefault();
+          e.stopPropagation();
+          return;
+        }
+        // Reproject from the original viewport on each angle edit, avoiding cumulative zoom-out.
+        if (!self.vars.angleStart) {
+          self.vars.angleStart = [$('#bbox_map').val(), $('#projection_map').val(), $('#origin_map').val()];
+        }
+        var start = self.vars.angleStart;
+        $('#bbox_map').val(start[0]); $('#projection_map').val(start[1]); $('#origin_map').val(start[2]);
+        self.vars.changingAngle = true;
         self.hardResetShowMap(e);
       }).on('keydown', function(e) {
         var key = e.keyCode || e.which;
@@ -884,6 +951,35 @@ var SimpleMappr = (function($, window, document) {
       $('#legend, #scalebar, #border, #scalelinethickness').prop('disabled', false);
     },
 
+    bindLayerDefaults: function() {
+      var form = $('#form-mapper');
+      function refresh() {
+        ['coords', 'regions', 'wkt'].forEach(function(key) {
+          var taken = [], empty = [];
+          form.find('input.colorPicker[name^="' + key + '["]').each(function() {
+            var row = $(this).closest('.form-item');
+            if (row.find('textarea, input.m-mapTitle').toArray().some(function(input) { return input.value.trim(); }) || $(this).data('chosen')) {
+              taken.push({color: this.value});
+            } else { empty.push(this); }
+          });
+          empty.forEach(function(input) {
+            input.value = MapCore.nextColor(key === 'coords' ? 'points' : key, taken);
+            taken.push({color: input.value});
+          });
+        });
+      }
+      this.refreshLayerColors = refresh;
+      form.on('input', 'input.colorPicker', function() { $(this).data('chosen', true); });
+      form.on('input', 'textarea[name^="coords["]', function() {
+        var bad = MapCore.readRows(this.value).filter(function(row) { return row.error; });
+        var hint = $(this).closest('.resizable-textarea').find('.coordinate-warning');
+        if (!hint.length) { hint = $('<small class="coordinate-warning" role="status">').appendTo($(this).closest('.resizable-textarea')); }
+        hint.text(bad.length ? '⚠ ' + bad.map(function(row) { return row.line + 1; }).join(', ') : '');
+        this.setAttribute('aria-invalid', String(!!bad.length));
+      });
+      refresh();
+    },
+
     bindColorPickers: function() {
       var self = this;
       $.each([this.vars.fieldSetsPoints, this.vars.fieldSetsRegions, this.vars.fieldSetsWKT], function(){
@@ -899,7 +995,7 @@ var SimpleMappr = (function($, window, document) {
           },
           onSubmit: function(hsb, hex, rgb, el) {
             self.unusedVariables(hsb,hex);
-            $(el).val(rgb.r + ' ' + rgb.g + ' ' + rgb.b).ColorPickerHide();
+            $(el).data('chosen', true).val(rgb.r + ' ' + rgb.g + ' ' + rgb.b).ColorPickerHide();
           }
         }).on('keyup', function() {
           var color = $(this).val().split(" ");
@@ -942,6 +1038,9 @@ var SimpleMappr = (function($, window, document) {
       if(shadow_check.length > 0) { shadow_check.prop('checked', false); }
       if(border_check.length > 0) { border_check.prop('checked', false); }
       if(hatch_check.length > 0) { hatch_check.prop('checked', false); }
+      color_picker.removeData('chosen');
+      zone.find('.coordinate-warning').remove();
+      zone.find('textarea.m-mapCoord').removeAttr('aria-invalid');
       $.each(zone, function() {
         if($(this).hasClass("fieldset-points")) {
           color_picker.val('0 0 0');
@@ -949,6 +1048,7 @@ var SimpleMappr = (function($, window, document) {
           color_picker.val('150 150 150');
         }
       });
+      if (this.refreshLayerColors) { this.refreshLayerColors(); }
     },
 
     bindAutocomplete: function() {
@@ -1095,15 +1195,10 @@ var SimpleMappr = (function($, window, document) {
     },
 
     dblclickZoom: function(obj, e) {
-      var x = 0, y = 0, pos = {};
-
-      pos = $(obj).offset();
-      x   = (e.pageX - pos.left);
-      y   = (e.pageY - pos.top);
-
-      $('#view_rect').val('');
-      $('#bbox_rubberband').val(x+','+y+','+x+','+y);
-      this.showMap();
+      if (!this.vars.picture) { return; }
+      var origin = this.frameOrigin(), frame = this.viewFrame();
+      var view = this.zoomedView(this.vars.pendingView, {x: e.clientX - origin.x, y: e.clientY - origin.y}, e.shiftKey ? 0.5 : 2);
+      this.holdFrame(frame); this.showView(view); this.commitView(view, frame);
     },
 
     aQuery: function(e) {
@@ -1218,7 +1313,8 @@ var SimpleMappr = (function($, window, document) {
           counter  = self.textareaCounter(data_type, 'get'),
           button   = $("button.addmore[data-type='" + data_type + "']"),
           clone    = {},
-          color    = (data_type === 'coords') ? "0 0 0" : "150 150 150",
+          color    = MapCore.nextColor(data_type === 'coords' ? 'points' : data_type,
+            $('input.colorPicker[name^="' + data_type + '["]').toArray().map(function(input) { return {color: input.value}; })),
           num      = 0,
           children = [];
 
@@ -1254,7 +1350,7 @@ var SimpleMappr = (function($, window, document) {
             },
             onSubmit: function(hsb, hex, rgb, el) {
               self.unusedVariables(hsb,hex);
-              $(el).val(rgb.r + " " + rgb.g + " " + rgb.b);
+              $(el).data('chosen', true).val(rgb.r + " " + rgb.g + " " + rgb.b);
               $(el).ColorPickerHide();
             }
           }).on('keyup', function() {
@@ -1526,6 +1622,7 @@ var SimpleMappr = (function($, window, document) {
     },
 
     loadInputs: function(data) {
+      this.vars.angleStart = null;
       data = this.prepareInputs(data);
       var self = this,
           filter = $('#filter-mymaps').val();
@@ -1547,6 +1644,10 @@ var SimpleMappr = (function($, window, document) {
       this.loadWKT(data);
       this.loadLayers(data);
       this.loadSettings(data);
+      $('#form-mapper input.colorPicker').removeData('chosen');
+      $('.coordinate-warning').remove();
+      $('textarea.m-mapCoord').removeAttr('aria-invalid');
+      if (this.refreshLayerColors) { this.refreshLayerColors(); }
       this.associateGroupLabels();
     },
 
@@ -1566,6 +1667,9 @@ var SimpleMappr = (function($, window, document) {
           self.hideSpinner();
           if(data.status === 'ok') {
             self.loadInputs(data);
+            self.startDocument(id);
+            self.restorePreviewWidth(data.map && data.map.width, data.map && data.map.height);
+            try { window.localStorage.removeItem('simplemappr.canvas.screen'); } catch (error) {}
             self.showMap(data);
             self.bindStorage();
             self.activateEmbed(id, data.share_url);
@@ -1872,7 +1976,6 @@ var SimpleMappr = (function($, window, document) {
 
     mapSave: function() {
       var missingTitle = false,
-          pattern      = /[?*:;{}\\ "'\/@#!%\^()<>.]+/g,
           map_title    = $('#m-mapSaveTitle'),
           self         = this;
 
@@ -1908,22 +2011,7 @@ var SimpleMappr = (function($, window, document) {
 
                 if(self.vars.jcropAPI === undefined) { $('#bbox_rubberband').val(''); }
 
-                $.ajax({
-                  type        : 'POST',
-                  url         : self.settings.baseUrl + '/usermap/',
-                  data        : $("#form-mapper").serialize(),
-                  dataType    : 'json',
-                  timeout     : 30000,
-                  error       : function(xhr) { self.hideSpinner(); self.showErrorMessage((xhr.responseJSON && xhr.responseJSON.error) || $('#mapper-loading-error-message').text()); },
-                  success     : function(data) {
-                    $('#mapTitle').text(map_title.val());
-                    $('#file-name').val(map_title.val().replace(pattern, "_"));
-                    self.activateEmbed(data.mid, data.share_url);
-                    self.loadMapList();
-                    self.hideSpinner();
-
-                  }
-                });
+                self.saveMap($("#form-mapper").serialize(), map_title.val(), false);
 
                 $(this).dialog("destroy");
               }
@@ -1936,6 +2024,80 @@ var SimpleMappr = (function($, window, document) {
             $(this).dialog("destroy");
           }
         }]
+      });
+    },
+
+    // A different document is in the editor from now on. mid is the saved map it came from, if any.
+    startDocument: function(mid) {
+      this.vars.documentStart = Math.max(Date.now(), this.vars.documentStart + 1);
+      this.vars.openedMap = mid;
+    },
+
+    // Undo to, or redo from, an entry older than New, Open or a settings file may reach another document, which must not update the open map.
+    crossDocuments: function(key) {
+      if (key && Number(key.slice(3)) < this.vars.documentStart) { this.startDocument(null); }
+    },
+
+    // Same rule as Beta: only the open map is updated under its own title. Any other map with this title needs a yes first.
+    saveMap: function(form, title, replace) {
+      var pattern = /[?*:;{}\\ "'\/@#!%\^()<>.]+/g,
+          self    = this,
+          started = self.vars.documentStart,
+          extra   = {};
+
+      if (self.vars.openedMap) { extra['save[mid]'] = self.vars.openedMap; }
+      if (replace) { extra['save[replace]'] = 1; }
+      self.showSpinner();
+      $.ajax({
+        type     : 'POST',
+        url      : self.settings.baseUrl + '/usermap/',
+        data     : form + ($.isEmptyObject(extra) ? '' : '&' + $.param(extra)),
+        dataType : 'json',
+        timeout  : 30000,
+        error    : function(xhr) {
+          self.hideSpinner();
+          if (xhr.status === 409) { self.confirmReplace(form, title); return; }
+          self.showErrorMessage((xhr.responseJSON && xhr.responseJSON.error) || $('#mapper-saving-error-message').text());
+        },
+        success  : function(data) {
+          self.loadMapList();
+          self.hideSpinner();
+          if (started !== self.vars.documentStart) { return; } // Another map was started or opened meanwhile.
+          self.vars.openedMap = data.mid;
+          $('#mapTitle').text(title);
+          $('#file-name').val(title.replace(pattern, "_"));
+          self.activateEmbed(data.mid, data.share_url);
+        }
+      });
+    },
+
+    confirmReplace: function(form, title) {
+      var self = this;
+
+      $('#mapper-message-replace').find('span').text(title).end().dialog({
+        height        : '250',
+        width         : '500',
+        classes       : { 'ui-dialog': 'ui-corner-all ui-dialog-title-mapper-message-replace' },
+        modal         : true,
+        closeOnEscape : true,
+        draggable     : true,
+        resizable     : false,
+        buttons       : [
+          {
+            "text"  : $('#button-titles').find('span.replace').text(),
+            "class" : "negative ui-button-text-only",
+            "click" : function() {
+              $(this).dialog("destroy");
+              self.saveMap(form, title, true);
+            }
+          },
+          {
+            "text"  : $('#button-titles').find('span.cancel').text(),
+            "class" : "ui-button-cancel ui-button-text-only",
+            "click" : function() {
+              $(this).dialog("destroy");
+            }
+          }]
       });
     },
 
@@ -2012,25 +2174,63 @@ var SimpleMappr = (function($, window, document) {
       $('#mapToolsCollapse').find('a').trigger('click');
     },
 
-    restorePreviewWidth: function(width) {
+    previewRoom: function() {
+      var wrapper = $('#mapWrapper'), w = wrapper.length ? Math.floor(wrapper.innerWidth()) : 0;
+      if (!w || w < 320) {
+        var winW = Math.floor($(window).width()) || 900;
+        w = wrapper.length ? Math.max(900, winW - 24) : Math.max(900, winW);
+      }
+      var winH = Math.floor($(window).height()) || 0, top = 0;
+      if ($('#map').length && $('#map').is(':visible')) { top = Math.ceil($('#map').offset().top); }
+      else if (wrapper.length && wrapper.is(':visible')) { top = Math.ceil(wrapper.offset().top) + 40; }
+      else if (wrapper.length) { top = 150; }
+      var h = winH ? Math.max(450, winH - top - 48) : 450;
+      return MapCore.windowSize({w: Math.max(900, w), h: h});
+    },
+
+    restorePreviewWidth: function(width, height, forceCollapsed) {
       width = Number(width) || 900;
-      var collapsed = width > 900;
-      $('#mapToolsCollapse').toggleClass('mapTools-collapsed', collapsed).find('a').attr('aria-expanded', String(!collapsed));
-      $('#mapTools').toggle(!collapsed);
-      $('#actionsBar').width(width + 10); $('#map').width(width);
+      height = Number(height) || Number($('#height').val()) || Math.round(width / 2);
+      var room = this.previewRoom();
+      var collapsed = forceCollapsed !== undefined ? !!forceCollapsed : (width > 900 && width + 280 > room.width);
+      this.vars.fullWindow = collapsed && Math.abs(width - room.width) <= 2 && Math.abs(height - room.height) <= 2;
+      var collapse = $('#mapToolsCollapse').toggleClass('mapTools-collapsed', collapsed);
+      collapse.find('a').attr('aria-expanded', String(!collapsed));
+      if (collapsed && width > room.width) {
+        collapse.css({left: Math.max(0, room.width - 26) + 'px', right: 'auto'});
+      } else {
+        collapse.css({left: '', right: ''});
+      }
+      var barWidth = Math.min(room.width, Math.max(520, width + 10));
+      $('#actionsBar').width(barWidth);
+      $('#map').width(width);
+      $('#mapTools').css('left', (Math.max(520, width) + 20) + 'px').toggle(!collapsed);
+      $('#mapWrapper').css('min-height', Math.max(455, height + 68) + 'px');
+      $('#map-preview').css('min-height', Math.max(510, height + 90) + 'px');
     },
 
     bindPanelToggle: function() {
-      var self = this;
+      var self = this, timer;
+      function fit() {
+        var room = self.previewRoom();
+        var size = self.vars.fullWindow ? room : {width: 900, height: 450};
+        if (!size.height) { size.height = 450; }
+        $('#width').val(size.width); $('#height').val(size.height);
+        self.restorePreviewWidth(size.width, size.height, self.vars.fullWindow);
+        self.mapRefresh();
+      }
       $('#mapToolsCollapse').find('a').on('click', function(event) {
         event.preventDefault();
         if (self.missingFieldSetTitle()) { return; }
-        var collapsed = $(this).parent().toggleClass('mapTools-collapsed').hasClass('mapTools-collapsed');
-        $(this).attr('aria-expanded', String(!collapsed));
-        $('#mapTools').toggle(!collapsed);
-        var width = collapsed ? Math.max(900, Math.floor($(window).width() * 0.98)) : 900;
-        $('#actionsBar').width(width + 10); $('#map').width(width); $('#width').val(width);
-        self.mapRefresh();
+        self.vars.fullWindow = !$(this).parent().hasClass('mapTools-collapsed');
+        fit();
+      });
+      $(window).on('resize.simplemapprSize', function() {
+        clearTimeout(timer);
+        timer = setTimeout(function() {
+          if (self.vars.fullWindow) { fit(); }
+          else { self.restorePreviewWidth($('#width').val(), $('#height').val()); }
+        }, 150);
       });
     },
 
@@ -2107,47 +2307,120 @@ var SimpleMappr = (function($, window, document) {
       this.vars.mapOutput.find('.mapper-message-error').remove();
     },
 
-    previewOutput: function(layers) {
-      var relief = ['relief', 'reliefalt', 'reliefgrey', 'reliefgreyalt'];
-      if (layers) {
-        return relief.some(function(name) { return window.SimpleMapprDocument.enabled(layers[name]); }) ? 'jpg' : 'png';
-      }
-      return relief.some(function(name) { return $('#form-mapper input[name="layers[' + name + ']"]').is(':checked'); }) ? 'jpg' : 'png';
-    },
-
-    showMap: function(load_data) {
+    showMap: function(load_data, bbox) {
       var self         = this,
           token        = new Date().getTime(),
           formString   = "";
 
+      if (!self.vars.changingAngle) { self.vars.angleStart = null; }
+      self.vars.changingAngle = false;
       self.destroyJcrop();
 
-      $('#output').val(self.previewOutput()); // use fast JPEG for relief previews, PNG for vector maps
+      $('#output').val('png');        // set the preview and output values
       $('#badRecordsWarning').hide();  // hide the bad records warning
       $('#download_token').val(token);
 
       self.showSpinner();
       self.setFormOptions();
       formString = $("#form-mapper").serialize();
+      if (bbox) {
+        var params = new URLSearchParams(formString);
+        params.set('bbox_map', bbox);
+        params.set('projection_map', self.vars.picture.frame.projection);
+        params.set('origin_map', self.vars.picture.frame.origin);
+        formString = params.toString();
+      }
       self.postData(formString, load_data, function(document) {
-        self.destroyRedo();
-        window.SimpleMapprStorage.set("do-" + token.toString(), document);
+        if (load_data && load_data.restoring && !load_data.draft) {
+          var done = self.storageType('do');
+          window.SimpleMapprStorage.set(done.pop() || 'do-' + token, document);
+          self.toggleRedo(self.storageType('undo').length > 0);
+        } else {
+          self.destroyRedo();
+          window.SimpleMapprStorage.set("do-" + token.toString(), document);
+        }
         self.toggleUndo(true);
+      });
+    },
+
+    // Decode JSON errors as well as the inline image response through jQuery's binary transport.
+    previewRequest: function(body, success, error) {
+      return $.ajax({
+        type: 'POST', url: this.settings.baseUrl + '/application.json', data: body.toString(), timeout: 30000,
+        xhrFields: {responseType: 'arraybuffer'}, dataType: 'json',
+        converters: {'binary json': function(buffer) {
+          return MapCore.decodePreview(buffer, new Uint8Array(buffer)[0] === 0);
+        }},
+        success: function(data) {
+          if (!data || !data.mapOutputImage || !Array.isArray(data.size)) { success(data); return; }
+          // Decode off-screen. A failed or superseded response must never replace the last good image.
+          var image = new Image();
+          image.onload = function() { success(data, image); };
+          image.onerror = function() {
+            if (data.mapOutputImage.startsWith('blob:')) { window.URL.revokeObjectURL(data.mapOutputImage); }
+            if (error) { error({}, 'image'); }
+          };
+          image.src = data.mapOutputImage;
+        }, error: error
+      });
+    },
+
+    releasePreview: function(src, immediate) {
+      if (!src || !src.startsWith('blob:')) { return; }
+      if (immediate) { window.URL.revokeObjectURL(src); }
+      else { window.setTimeout(function() { window.URL.revokeObjectURL(src); }, 1000); }
+    },
+
+    // Classic clips the surrounding image to the figure. Only expose it under a gesture.
+    queueSurroundings: function(params, sequence, data) {
+      var self = this, frame = self.vars.picture.frame;
+      if (data.relief_source || data.detailed_pending || self.vars.fullWindow || window.innerWidth < 900) { return; }
+      try { if (localStorage.getItem('simplemappr.canvas.surroundings') === 'off') { return; } } catch (error) {}
+      var outer = MapCore.surroundingFrame(frame, window.innerWidth, window.innerHeight);
+      if (!outer || outer.w * outer.h > 2400000) { return; }
+      self.vars.idle = setTimeout(function() {
+        if (sequence !== self.vars.renderSequence || self.vars.pointerDrag || self.vars.wheelZoom) { return; }
+        var form = new URLSearchParams(params);
+        ['pan', 'view_rect', 'zoom_in', 'zoom_out', 'bbox_rubberband', 'crop'].forEach(function(key) { form.delete(key); });
+        form.set('bbox_map', outer.bbox); form.set('projection_map', outer.projection); form.set('origin_map', outer.origin);
+        form.set('width', outer.w); form.set('height', outer.h);
+        self.vars.wide = self.previewRequest(MapCore.previewBody(form), function(result) {
+          var src = result.mapOutputImage;
+          if (!src || sequence !== self.vars.renderSequence) { self.releasePreview(src); return; }
+          self.vars.around = {src: src, w: outer.w, h: outer.h, frame: outer};
+        });
+      }, 450);
+    },
+
+    // Refine the same request without adding a second undo step or resetting an active gesture.
+    refinePreview: function(params, sequence) {
+      var self = this;
+      self.vars.renderRequest = self.previewRequest(MapCore.previewBody(params), function(data, decoded) {
+        var src = data.mapOutputImage;
+        if (!src) { return; }
+        if (sequence !== self.vars.renderSequence) { self.releasePreview(src, true); return; }
+        var shown = self.vars.mapOutputImage.data('shownView');
+        self.vars.renderedMap = data;
+        self.vars.mapOutputImage.off('.simplemapprRender').attr('src', src);
+        self.rememberView(data, self.vars.previewStyle, decoded);
+        if (shown) { self.showView(shown); }
       });
     },
 
     postData: function(formData, load_data, onRendered, onFailed) {
       var self = this, sequence = ++self.vars.renderSequence;
+      var params = new window.URLSearchParams(formData), version = self.vars.editVersion;
       var submittedDocument = window.SimpleMapprDocument.fromEntries(
-        Array.from(new window.URLSearchParams(formData), function(entry) { return {name: entry[0], value: entry[1]}; }),
+        Array.from(params, function(entry) { return {name: entry[0], value: entry[1]}; }),
         self.settings.maxTextareaCount
       );
+      var fast = ['relief', 'reliefgrey', 'reliefgreyalt'].some(function(key) { return params.has('layers[' + key + ']'); });
+      clearTimeout(self.vars.idle);
+      if (self.vars.wide) { self.vars.wide.abort(); self.vars.wide = null; }
       if (self.vars.renderRequest) { self.vars.renderRequest.abort(); }
       self.hideErrorMessage();
-      self.vars.renderRequest = $.ajax({
-        type: 'POST', url: self.settings.baseUrl + '/application.json', data: formData, dataType: 'json', timeout: 30000,
-        success: function(data) {
-          if (sequence !== self.vars.renderSequence) { return; }
+      self.vars.renderRequest = self.previewRequest(MapCore.previewBody(params, fast), function(data, decoded) {
+          if (sequence !== self.vars.renderSequence) { self.releasePreview(data && data.mapOutputImage, true); return; }
           if (!data || !Array.isArray(data.size) || !data.mapOutputImage) {
             self.clearPanOffset(); $('#pan').val(''); $('#view_rect').val('');
             if (onFailed) { onFailed(); }
@@ -2164,19 +2437,19 @@ var SimpleMappr = (function($, window, document) {
           });
           self.drawMap(data, load_data, function() {
             self.vars.renderedMap = data;
+            self.queueSurroundings(params, sequence, data);
+            if (data.detailed_pending) { self.refinePreview(params, sequence); }
             if (onRendered) { onRendered(renderedDocument); }
-            window.SimpleMapprStorage.current(self.readDocument());
-          }, onFailed);
+            window.SimpleMapprStorage.current(self.readDocument(), !(load_data && load_data.history) && version !== self.vars.editVersion);
+          }, onFailed, self.viewStyle(renderedDocument), decoded);
           self.drawLegend(); self.drawScalebar(); self.showBadPoints(); self.showBadDrawings(); self.addBadRecordsViewer();
-        },
-        error: function(xhr, status) {
+        }, function(xhr, status) {
           if (status === 'abort' || sequence !== self.vars.renderSequence) { return; }
           self.clearPanOffset(); $('#pan').val(''); $('#view_rect').val('');
           if (onFailed) { onFailed(); }
           self.hideSpinner();
           self.showErrorMessage((xhr.responseJSON && xhr.responseJSON.error) || $('#mapper-loading-error-message').text());
-        }
-      });
+        });
     },
 
     resetFormValues: function(data) {
@@ -2192,23 +2465,34 @@ var SimpleMappr = (function($, window, document) {
       $('#view_rect').val('');
     },
 
-    drawMap: function(data, load_data, onRendered, onFailed) {
+    drawMap: function(data, load_data, onRendered, onFailed, style, decoded) {
       var self = this, sequence = self.vars.renderSequence;
+      var previous = self.vars.mapOutputImage.attr('src');
+      if (previous === data.mapOutputImage && !decoded && this.vars.mapOutputImage[0].complete && this.vars.mapOutputImage[0].naturalWidth > 0) {
+        self.clearPanOffset();
+        self.loadCropSettings(load_data || {map: {bbox_rubberband: ''}}); self.hideSpinner();
+        if (onRendered) { onRendered(); }
+        return;
+      }
+      if (previous !== data.mapOutputImage && previous !== self.vars.renderedMap?.mapOutputImage) { self.releasePreview(previous); }
       this.vars.mapOutputImage.off('.simplemapprRender')
         .attr('width', data.size[0]).attr('height', data.size[1])
         .css({width: data.size[0] + 'px', height: data.size[1] + 'px'})
         .one('load.simplemapprRender', function() {
           if (sequence !== self.vars.renderSequence) { return; }
+          self.rememberView(data, style, decoded);
           self.clearPanOffset();
           self.loadCropSettings(load_data || {map: {bbox_rubberband: ''}}); self.hideSpinner();
           if (onRendered) { onRendered(); }
         })
         .one('error.simplemapprRender', function() {
           if (sequence !== self.vars.renderSequence) { return; }
+          self.releasePreview(data.mapOutputImage);
           self.clearPanOffset();
           if (onFailed) { onFailed(); }
           self.hideSpinner(); self.showErrorMessage($('#mapper-loading-error-message').text());
         }).attr('src', data.mapOutputImage);
+      if (decoded) { self.vars.mapOutputImage.triggerHandler('load.simplemapprRender'); }
     },
 
     addBadRecordsViewer: function() {
@@ -2255,7 +2539,9 @@ var SimpleMappr = (function($, window, document) {
       $('#file-name').val(map_title);
       $('#file_name').val(map_title);
 
-      $('#download_factor').val($('#mapExport').find('input[name="download-factor"]:checked').val());
+      var factor = Number($('#mapExport').find('input[name="download-factor"]:checked').val()) || 3;
+      var fits = function(f) { return MapCore.allowed(self.vars.mapOutputImage.width(), self.vars.mapOutputImage.height(), f); };
+      $('#download_factor').val(fits(factor) ? factor : [5, 4, 3, 1].find(fits) || 1);
 
       filetype = $('#mapExport').find('input[name="download-filetype"]:checked').val();
 
@@ -2302,6 +2588,15 @@ var SimpleMappr = (function($, window, document) {
     downloadFile: function(url, formData, filetype) {
       this.hideErrorMessage();
       var self = this, controller = new window.AbortController();
+      var form = new URLSearchParams(formData), factor = Number(form.get('download_factor')) || 1;
+      var width = Number(form.get('width')) || self.vars.mapOutputImage.width() || 900;
+      var height = Number(form.get('height')) || self.vars.mapOutputImage.height() || width / 2;
+      if (form.get('crop') && form.get('bbox_rubberband')) {
+        var bounds = form.get('bbox_rubberband').split(',').map(Number);
+        width = Math.abs(bounds[2] - bounds[0]); height = Math.abs(bounds[3] - bounds[1]);
+      }
+      var mm = MapCore.pxToMm(width);
+      if (filetype === 'docx') { form.set('print_width', mm.toFixed(2)); formData = form.toString(); }
       var timeout = window.setTimeout(function() { controller.abort(); }, self.settings.downloadTimeout);
       return window.fetch(url, {
         method: 'POST', credentials: 'same-origin', signal: controller.signal,
@@ -2310,6 +2605,8 @@ var SimpleMappr = (function($, window, document) {
       }).then(function(response) {
         if (!response.ok) { throw new Error('download'); }
         return response.blob();
+      }).then(function(blob) {
+        return MapCore.withPrintedSize(blob, filetype, width * factor, height * factor, mm);
       }).then(function(blob) {
         var href = window.URL.createObjectURL(blob), link = document.createElement('a');
         link.href = href; link.download = ($('#file-name').val() || 'map') + '.' + (filetype === 'pnga' ? 'png' : filetype);
@@ -2481,10 +2778,30 @@ var SimpleMappr = (function($, window, document) {
       var self = this, names = this.storageType('do-'), saved = window.SimpleMapprStorage.current() || (names.length ? window.SimpleMapprStorage.get(names[names.length - 1]) : null);
       if (!self.vars.storageInitialized) {
         self.vars.storageInitialized = true;
-        if (saved) { self.loadInputs({map: saved}); self.showMap({map: saved}); }
-        else { window.SimpleMapprStorage.set('do-' + Date.now(), self.readDocument()); }
+        self.startDocument(null);
+        if (saved) {
+          // Migrate legacy full-screen dimensions saved by Beta before full screen was separated from document size.
+          try {
+            var betaScreen = window.localStorage.getItem('simplemappr.canvas.screen') || '';
+            if (betaScreen && /^\d+x\d+$/.test(betaScreen) && saved.width && saved.height && betaScreen === saved.width + 'x' + saved.height) {
+              saved = Object.assign({}, saved, {width: 900, height: 450, bbox_rubberband: ''});
+              window.SimpleMapprStorage.current(saved, window.SimpleMapprStorage.isDraft());
+              window.localStorage.setItem('simplemappr.canvas.screen', JSON.stringify({w: 900, h: 450}));
+            }
+          } catch (error) {}
+          self.loadInputs({map: saved});
+          self.restorePreviewWidth(saved.width, saved.height);
+          self.showMap({map: saved, restoring: true, draft: window.SimpleMapprStorage.isDraft()});
+        }
+        else {
+          var initial = self.readDocument();
+          self.rememberView({size: [900, 450], mapOutputImage: self.vars.mapOutputImage.attr('src'),
+            rendered_bbox: '-180,-90,180,90', rendered_projection: 'epsg:4326', rendered_origin: false}, self.viewStyle(initial));
+          window.SimpleMapprStorage.set('do-' + Date.now(), initial);
+        }
         $('#form-mapper').on('input.simplemapprStorage change.simplemapprStorage', 'input:not([type=file]),textarea,select', function() {
-          try { window.SimpleMapprStorage.current(self.readDocument()); } catch (error) {}
+          self.vars.editVersion++;
+          try { window.SimpleMapprStorage.current(self.readDocument(), true); } catch (error) {}
         });
       } else {
         self.clearStorage(); window.SimpleMapprStorage.set('do-' + Date.now(), self.readDocument());
@@ -2580,19 +2897,49 @@ var SimpleMappr = (function($, window, document) {
         if (!/\.(csv|tsv|txt|wkt|json|geojson|kml|xml|rss)$/i.test(file.name) || file.size > 5 * 1024 * 1024 || !file.size) {
           self.showUnsupportedFile(); input.value = ''; return;
         }
-        var body = new window.FormData(); body.append('file', file); body.append('input_format', 'auto'); body.append('encoding', $('#import-encoding').val() || 'UTF-8');
         self.showSpinner(); fileInput.prop('disabled', true);
-        $.ajax({type: 'POST', url: self.settings.baseUrl + '/import', data: body, processData: false, contentType: false, dataType: 'json', timeout: 30000})
-          .done(function(response) {
-            try {
-              var document = response.document || Object.assign(self.readDocument(), {coords: response.coords || [], wkt: response.wkt || [], regions: response.regions || []});
-              document = window.SimpleMapprDocument.normalize(document, self.settings.maxTextareaCount);
-              self.loadInputs({map: document}); self.showMap({map: document}); self.tabSelector(0);
-              $('#import-status').text(response.bad_drawings && response.bad_drawings.length ? $('#mapper-import-warning').text() + ' ' + response.bad_drawings.length : $('#mapper-import-success').text());
-            } catch (error) { self.hideSpinner(); self.showUnsupportedFile(); }
-          })
-          .fail(function(xhr) { self.hideSpinner(); self.showErrorMessage((xhr.responseJSON && xhr.responseJSON.error) || $('#mapper-loading-error-message').text()); })
-          .always(function() { input.value = ''; fileInput.prop('disabled', false); });
+        function finish() { fileInput.prop('disabled', false); input.value = ''; }
+        function failed() { self.hideSpinner(); self.showUnsupportedFile(); finish(); }
+        function apply(response) {
+          try {
+            var doc = response.document || self.readDocument();
+            if (!response.document) {
+              ['coords', 'wkt'].forEach(function(key) {
+                var used = doc[key].filter(function(row) { return row.title.trim() || row.data.trim(); });
+                doc[key] = MapCore.joinGroups(used, response[key] || [], function(row) {
+                  return Object.assign(key === 'coords' ? {shape: 'circle', size: 10} : {border: 'on'}, row);
+                }, key === 'coords' ? 'points' : key);
+              });
+            }
+            doc = window.SimpleMapprDocument.normalize(doc, self.settings.maxTextareaCount);
+            self.loadInputs({map: doc});
+            if (response.document) {
+              self.startDocument(null);
+              self.restorePreviewWidth(doc.width, doc.height);
+              try { window.localStorage.removeItem('simplemappr.canvas.screen'); } catch (error) {}
+            }
+            self.showMap({map: doc}); self.tabSelector(0);
+            $('#import-status').text(response.bad_drawings && response.bad_drawings.length ? $('#mapper-import-warning').text() + ' ' + response.bad_drawings.length : $('#mapper-import-success').text());
+          } catch (error) { failed(); }
+          finish();
+        }
+        function upload(blob, encoding) {
+          var body = new window.FormData();
+          body.append('file', blob, file.name); body.append('input_format', 'auto'); body.append('encoding', encoding);
+          $.ajax({type: 'POST', url: self.settings.baseUrl + '/import', data: body, processData: false, contentType: false, dataType: 'json', timeout: 30000})
+            .done(apply)
+            .fail(function(xhr) { self.hideSpinner(); self.showErrorMessage((xhr.responseJSON && xhr.responseJSON.error) || $('#mapper-loading-error-message').text()); })
+            .always(finish);
+        }
+        var encoding = $('#import-encoding').val() || 'UTF-8';
+        if (encoding !== 'auto') { upload(file, encoding); return; }
+        file.arrayBuffer().then(function(bytes) {
+          var text = MapCore.decodeText(new Uint8Array(bytes)).trim();
+          if (!text || text.includes('\0')) { failed(); return; }
+          var table = !MapCore.structured(text) && MapCore.readTable(text, $('#mapper-import-default').text() || 'Imported data');
+          if (table) { apply({coords: table}); }
+          else { upload(new Blob([text]), 'UTF-8'); }
+        }).catch(failed);
       });
     },
 
@@ -2771,6 +3118,7 @@ var SimpleMappr = (function($, window, document) {
       this.bindSlider();
       $('#border-slider .ui-slider-handle').attr('aria-labelledby', 'border-thickness-label');
       this.bindColorPickers();
+      this.bindLayerDefaults();
       this.bindAddButtons();
       this.bindClearButtons();
       this.bindAutocomplete();
@@ -2781,6 +3129,9 @@ var SimpleMappr = (function($, window, document) {
       this.getUserData();
       this.hideSpinner();
       this.bindStorage();
+      window.addEventListener('pageshow', function(event) {
+        if (event.persisted) { window.location.reload(); }
+      });
     }
 
   };
