@@ -27,10 +27,13 @@ RUN printf 'deb [check-valid-until=no] http://snapshot.debian.org/archive/debian
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends gcc libc6-dev libjpeg62-turbo-dev libpng-dev \
     && rm -rf /var/lib/apt/lists/*
 COPY tools/bake-colour-tile.c /tmp/bake-colour-tile.c
+COPY tools/encode-preview.c /tmp/encode-preview.c
 RUN gcc -O2 -ffp-contract=off -Wall -Wextra -Werror -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE -pie \
     /tmp/bake-colour-tile.c -o /usr/local/bin/simplemappr-bake-tile -ljpeg -lpng -lm -lpthread \
-    && strip /usr/local/bin/simplemappr-bake-tile \
-    && chmod 0755 /usr/local/bin/simplemappr-bake-tile
+    && gcc -O2 -Wall -Wextra -Werror -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE -pie \
+    /tmp/encode-preview.c -o /usr/local/bin/simplemappr-encode-preview -ljpeg -lpng \
+    && strip /usr/local/bin/simplemappr-bake-tile /usr/local/bin/simplemappr-encode-preview \
+    && chmod 0755 /usr/local/bin/simplemappr-bake-tile /usr/local/bin/simplemappr-encode-preview
 
 FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 
@@ -61,6 +64,7 @@ RUN composer install --no-interaction --prefer-dist --no-progress
 COPY . /srv/simplemappr/
 COPY --from=frontend /build/public/build/ /srv/simplemappr/public/build/
 COPY --from=baker /usr/local/bin/simplemappr-bake-tile /usr/local/bin/simplemappr-bake-tile
+COPY --from=baker /usr/local/bin/simplemappr-encode-preview /usr/local/bin/simplemappr-encode-preview
 COPY docker/apache.conf /etc/apache2/sites-available/000-default.conf
 COPY docker/apache-tuning.conf /etc/apache2/conf-enabled/zz-tuning.conf
 COPY docker/php.ini /etc/php/8.4/mods-available/simplemappr.ini

@@ -110,6 +110,16 @@ final class OutlineAndPreviewScaleTest extends TestCase
         $imDl = imagecreatefromstring($dl->get_image()->getBytes());
         self::assertSame([600, 300], [imagesx($imDl), imagesy($imDl)]);
         imagedestroy($imDl);
+
+        // Full-screen HiDPI requests cap rendered output at <= 4 MP so previews stay fast and cacheable in BasemapCache.
+        $capped = $this->render([
+            'width' => 1920, 'height' => 1080, 'bbox_map' => '-100,30,-60,55',
+            'projection' => 'epsg:4326', 'projection_map' => 'epsg:4326',
+            'layers' => ['countries' => 'on'], 'inline_preview' => 1, 'output' => 'png',
+            'options' => ['legend' => 0, 'scalebar' => 0], 'preview_scale' => '2',
+        ]);
+        self::assertSame([2650, 1490], [(int)$capped->get_map_obj()->width, (int)$capped->get_map_obj()->height]);
+        self::assertLessThanOrEqual(4000000, $capped->get_map_obj()->width * $capped->get_map_obj()->height);
     }
 
     public function testPreviewScalePreservesRenderedBoundsUnderPanRotationAndMinimumCreditSize(): void

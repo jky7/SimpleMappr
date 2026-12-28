@@ -78,6 +78,8 @@ Adoption checks known columns, JSON settings, duplicate rows and orphaned owners
 
 `BasemapCache` stores the rendered basemap layers (without user overlays, labels, graticules, watermarks or credits) under `/var/cache/simplemappr-render/basemaps` as a 1:1 lossless RGB PNG with a `.pgw` worldfile and detailed-relief metadata. Requests that share the same post-reprojection viewport and basemap layers reuse that raster (with `X-Basemap-Cache: hit`) so editing or plotting overlays skips redrawing the basemap while staying byte-identical. Transparent (`pnga`), SVG, rotated, oversized (>5 MP) and embedded-basemap-legend renders bypass it, and `SIMPLEMAPPR_RENDER_CACHE=0` disables both caches.
 
+For interactive `output=png` previews over relief imagery (`relief`, `reliefalt`, `reliefgrey`, `reliefgreyalt`), `Application::respond()` opts into fast 4:4:4 JPEG encoding via the compiled streaming C helper `/usr/local/bin/simplemappr-encode-preview` (`tools/encode-preview.c`, baseline quality 92 with 1×1 sampling on all channels so 1 px coastlines and text stay crisp). When no overlays are active on a cold basemap miss, the encoder reads the uncompressed basemap PNG directly without a redundant `drawQuery()` re-blit; when overlays are active, `drawQuery()` writes uncompressed PNG (`COMPRESSION=0`) before encoding. Vector-only previews, `pnga` and all exports/OGC services remain lossless.
+
 After a successful `scripts/deploy`, `scripts/warm-cache` runs sequentially in the background (`nice -n 15`) to pre-populate `SeamCutStore`, `BasemapCache` and `RenderCache` for default views across all projections and installed backgrounds.
 
 ## Lambert seam cuts

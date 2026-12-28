@@ -78,7 +78,10 @@ class Application extends Mappr
                 return json_encode(\SimpleMappr\RenderCache::materialize($key, $entry));
             }
         }
-        $application = (new static())->set_basemapCache(new \SimpleMappr\BasemapCache())->execute();
+        $application = (new static())
+            ->set_basemapCache(new \SimpleMappr\BasemapCache())
+            ->set_fastRasterPreview(empty($request->download) && ($request->output ?? 'png') === 'png')
+            ->execute();
         if ($application->get_basemapCacheHit()) {
             header('X-Basemap-Cache: hit');
         }
@@ -121,7 +124,7 @@ class Application extends Mappr
     private function createInlineOutput(): array
     {
         $format = $this->request->output === 'pnga' ? 'pnga' : $this->request->output;
-        $bytes = \SimpleMappr\RenderedImage::bytes($this->image, $this->map_obj, $format);
+        $bytes = \SimpleMappr\RenderedImage::previewBytes($this->image, $this->map_obj, $format, $this->wantsFastRasterPreview(), $this->directBasemapPng);
         $mime = str_starts_with($bytes, "\xff\xd8") ? 'image/jpeg' : 'image/png';
         $meta = $this->_previewMetadata('', $mime);
         return ['meta' => $meta, 'bytes' => $bytes];
@@ -203,7 +206,13 @@ class Application extends Mappr
      */
     private function _defaultOutput()
     {
-        $this->image_url = \SimpleMappr\TemporaryImage::write($this->image, $this->map_obj, $this->request->output === 'pnga' ? 'png' : $this->request->output)['url'];
+        if ($this->wantsFastRasterPreview()) {
+            $bytes = \SimpleMappr\RenderedImage::previewBytes($this->image, $this->map_obj, 'png', true, $this->directBasemapPng);
+            $extension = str_starts_with($bytes, "\xff\xd8") ? 'jpg' : 'png';
+            $this->image_url = \SimpleMappr\TemporaryImage::writeBytes($bytes, $extension)['url'];
+        } else {
+            $this->image_url = \SimpleMappr\TemporaryImage::write($this->image, $this->map_obj, $this->request->output === 'pnga' ? 'png' : $this->request->output)['url'];
+        }
         return $this->_previewMetadata($this->image_url);
     }
 

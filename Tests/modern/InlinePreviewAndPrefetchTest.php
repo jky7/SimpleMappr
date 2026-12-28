@@ -4,14 +4,15 @@ use SimpleMappr\DetailedRelief;
 use SimpleMappr\Mappr\Mappr;
 use SimpleMappr\ReliefTileCache;
 use SimpleMappr\RenderCache;
+use SimpleMappr\RenderedImage;
 
 final class InlinePreviewAndPrefetchTest extends TestCase
 {
-    private function post(array $data): array
+    private function postPath(string $path, array $data): array
     {
         $base = rtrim(getenv('SIMPLEMAPPR_TEST_URL') ?: 'http://127.0.0.1', '/');
         $headers = [];
-        $ch = curl_init($base.'/application.json');
+        $ch = curl_init($base.$path);
         curl_setopt_array($ch, [
             CURLOPT_POST => true,
             CURLOPT_POSTFIELDS => http_build_query($data),
@@ -24,6 +25,46 @@ final class InlinePreviewAndPrefetchTest extends TestCase
         $type = (string)curl_getinfo($ch, CURLINFO_CONTENT_TYPE);
         curl_close($ch);
         return [$code, $type, $body, implode('', $headers)];
+    }
+
+    private function post(array $data): array
+    {
+        return $this->postPath('/application.json', $data);
+    }
+
+    /** Assert bytes are a valid baseline JPEG with 4:4:4 (1x1) chroma sampling on all three components. */
+    private function assertJpeg444(string $bytes, ?int $expectedW = null, ?int $expectedH = null): void
+    {
+        self::assertStringStartsWith("\xff\xd8\xff", $bytes, 'Expected JPEG SOI header.');
+        self::assertStringEndsWith("\xff\xd9", $bytes, 'Expected JPEG EOI trailer.');
+        $len = strlen($bytes);
+        $pos = 2;
+        $found = false;
+        while ($pos + 1 < $len) {
+            while ($pos < $len && ord($bytes[$pos]) !== 0xff) { $pos++; }
+            while ($pos < $len && ord($bytes[$pos]) === 0xff) { $pos++; }
+            if ($pos >= $len) { break; }
+            $marker = ord($bytes[$pos++]);
+            if ($marker === 0xd9 || $marker === 0xda) { break; }
+            if ($marker === 0x01 || ($marker >= 0xd0 && $marker <= 0xd8)) { continue; }
+            if ($pos + 2 > $len) { break; }
+            $segLen = unpack('nlen', substr($bytes, $pos, 2))['len'];
+            if ($marker === 0xc0 || $marker === 0xc2) {
+                $sof = substr($bytes, $pos + 2, $segLen - 2);
+                $hdr = unpack('Cprec/nh/nw/Cncomp', substr($sof, 0, 6));
+                if ($expectedW !== null) { self::assertSame($expectedW, $hdr['w']); }
+                if ($expectedH !== null) { self::assertSame($expectedH, $hdr['h']); }
+                self::assertSame(3, $hdr['ncomp'], 'Expected 3-component JPEG.');
+                for ($c = 0; $c < 3; $c++) {
+                    $samp = ord($sof[6 + $c * 3 + 1]);
+                    self::assertSame(0x11, $samp, 'Expected 1x1 (4:4:4) sampling factor for component '.$c);
+                }
+                $found = true;
+                break;
+            }
+            $pos += $segLen;
+        }
+        self::assertTrue($found, 'JPEG SOF marker not found.');
     }
 
     private function get(string $path): array
@@ -148,7 +189,12 @@ final class InlinePreviewAndPrefetchTest extends TestCase
         [$meta1, $img1] = $this->decodeInline($body1);
         self::assertTrue($meta1['detailed_pending'] ?? false);
         self::assertNull($meta1['relief_source']);
-        self::assertStringStartsWith("\x89PNG\r\n\x1a\n", $img1);
+        if (RenderedImage::hasPreviewEncoder()) {
+            self::assertSame('image/jpeg', $meta1['mime']);
+            $this->assertJpeg444($img1, 600, 300);
+        } else {
+            self::assertStringStartsWith("\x89PNG\r\n\x1a\n", $img1);
+        }
 
         // Pass 2 (without prefer_fast_relief): fetches real NASA GIBS tiles and returns full detailed relief.
         $reqFull = $req;
@@ -166,6 +212,67 @@ final class InlinePreviewAndPrefetchTest extends TestCase
         [$meta3] = $this->decodeInline($body3);
         self::assertArrayNotHasKey('detailed_pending', $meta3);
         self::assertNotNull($meta3['relief_source']);
+    }
+
+    public function testInteractiveReliefPreviewsUse444JpegWhileVectorAndDownloadsStayLosslessPng(): void
+    {
+        if (RenderedImage::hasPreviewEncoder()) {
+            $encoded = RenderedImage::encodePreviewJpeg444FromFile(ROOT.'/public/images/basemap.png');
+            self::assertNotNull($encoded);
+            $this->assertJpeg444($encoded, 900, 450);
+            self::assertNull(RenderedImage::encodePreviewJpeg444FromFile('/nonexistent/file.png'));
+        }
+
+        if (!isset(Mappr::getShapefileConfig()['relief'])) {
+            self::markTestSkipped('Requires installed colour relief background.');
+        }
+
+        $dx = mt_rand(1, 40) * 0.1;
+        $base = [
+            'width' => 600, 'height' => 300,
+            'bbox_map' => sprintf('%.1f,25,%.1f,55', -120 + $dx, -60 + $dx),
+            'projection' => 'epsg:4326', 'projection_map' => 'epsg:4326',
+            'layers' => ['countries' => 'on', 'relief' => 'on'], 'output' => 'png',
+            'options' => ['legend' => 0, 'scalebar' => 0], 'watermark' => 0,
+        ];
+
+        // 1. Zero-overlay relief preview (fast basemap-reuse path) -> 4:4:4 JPEG when encoder is installed.
+        [$code1, $type1, $body1] = $this->post($base + ['inline_preview' => '1']);
+        if ($code1 === 0) { self::markTestSkipped('HTTP test server is not reachable.'); }
+        self::assertSame(200, $code1);
+        self::assertStringContainsString('application/vnd.simplemappr.preview', $type1);
+        [$meta1, $img1] = $this->decodeInline($body1);
+        if (RenderedImage::hasPreviewEncoder()) {
+            self::assertSame('image/jpeg', $meta1['mime']);
+            $this->assertJpeg444($img1, 600, 300);
+        } else {
+            self::assertSame('image/png', $meta1['mime']);
+            self::assertStringStartsWith("\x89PNG\r\n\x1a\n", $img1);
+        }
+
+        // 2. Relief preview WITH overlays (point layer) -> 4:4:4 JPEG and identical rendered_bbox.
+        $withPoint = $base + ['coords' => [['title' => 'Pt', 'data' => '40,-90', 'shape' => 'circle', 'size' => 14, 'color' => '220 20 20']]];
+        [$code2, , $body2] = $this->post($withPoint + ['inline_preview' => '1']);
+        self::assertSame(200, $code2);
+        [$meta2, $img2] = $this->decodeInline($body2);
+        self::assertSame($meta1['rendered_bbox'], $meta2['rendered_bbox'], 'Zero-overlay fast path must produce identical rendered_bbox.');
+        if (RenderedImage::hasPreviewEncoder()) {
+            self::assertSame('image/jpeg', $meta2['mime']);
+            $this->assertJpeg444($img2, 600, 300);
+        }
+        self::assertNotSame($img1, $img2, 'Overlay point must be rendered into the preview.');
+
+        // 3. Transparent pnga preview stays lossless PNG even with relief.
+        [$codePnga, , $bodyPnga] = $this->post(array_replace($base, ['output' => 'pnga', 'inline_preview' => '1']));
+        self::assertSame(200, $codePnga);
+        [$metaPnga, $imgPnga] = $this->decodeInline($bodyPnga);
+        self::assertSame('image/png', $metaPnga['mime']);
+        self::assertStringStartsWith("\x89PNG\r\n\x1a\n", $imgPnga);
+
+        // 4. Downloads always stay 100% lossless PNG even with relief.
+        [$codeDl, , $bodyDl] = $this->postPath('/application', $base + ['download' => '1']);
+        self::assertSame(200, $codeDl);
+        self::assertStringStartsWith("\x89PNG\r\n\x1a\n", $bodyDl, 'PNG downloads must remain lossless PNG.');
     }
 
     public function testPrefetchScriptRejectsInvalidArgumentsAndHonorsDisableFlag(): void

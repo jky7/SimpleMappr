@@ -115,6 +115,7 @@ try {
             'height' => '450',
             'border_thickness' => '1.25',
             'output' => $job['output'],
+            'inline_preview' => '1',
         ];
         foreach ($job['layers'] as $layer) {
             $params['layers'][$layer] = 'on';
