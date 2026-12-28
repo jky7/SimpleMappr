@@ -6,6 +6,7 @@
 # Pulls fast-forward only, builds and tags the image with the commit, checks that it starts as www-data,
 # swaps the app container, retires stale compiled Twig templates when views changed, runs HTTP checks
 # inside the container and rolls back to the previous image if they fail. The site stays up during the build.
+# After a successful deploy it removes old deploy images and build cache that has not been used for a week.
 set -euo pipefail
 umask 022
 
@@ -154,10 +155,27 @@ swap_to() {
     docker compose up -d --wait || return 1
 }
 
+# Keep the three newest deploy images, and always the running one and the one before it. Only this script's commit
+# tags are considered, so backup tags stay, and without --force docker refuses to remove an image a container uses.
+cleanup() {
+    local tags tag kept=0 removed=0
+    tags=$(docker image ls --format '{{.Tag}}' "$repo") || return 1
+    while read -r tag; do
+        [[ $tag =~ ^[0-9a-f]{7,40}$ ]] || continue
+        kept=$((kept + 1))
+        if [ "$kept" -le 3 ] || [ "$tag" = "$new" ] || [ "$tag" = "$old_tag" ]; then continue; fi
+        if docker image rm "$repo:$tag" >/dev/null 2>&1; then removed=$((removed + 1)); fi
+    done <<<"$tags"
+    docker builder prune --force --filter until=168h >/dev/null || return 1
+    echo "removed $removed old deploy images and build cache unused for a week"
+}
+
 if swap_to "$image" && smoke; then
     step "Deployed $image"
     if [ -n "$old_commit" ] && [ "$old_commit" != "$new" ]; then git log --oneline --no-decorate "$old_commit..HEAD"; fi
     docker compose exec -d -u www-data app nice -n 15 php scripts/warm-cache --quiet >/dev/null 2>&1 || true
+    step "Cleaning up"
+    cleanup || echo "deploy: the cleanup did not finish; the deploy itself succeeded" >&2
     exit 0
 fi
 
