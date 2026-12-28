@@ -92,6 +92,7 @@ curl --fail http://127.0.0.1:8080/_runtime
 - `scripts/migrate-database` creates or verifies `20261020000000` and refuses implicit adoption. Never run `db/legacy-migrations`. Adopted shares stay private until the owner creates a token.
 - Every saved-map operation uses the server-side uid. No role bypasses map ownership. Mutations require session CSRF.
 - `SavedMapDocument` owns the versioned settings allowlist (case-sensitive layer names, viewport tuple). Settings JSON is not GeoJSON.
+- `Map::create` never overwrites another map silently: `save[mid]` updates the open map while its title is unchanged, and any other title collision is a 409 unless `save[replace]=1`, which editors send only after asking. Keep both fields out of the map document. See [Saving to My Maps](docs/frontend.md#saving-to-my-maps).
 - Private previews use `TemporaryImage` outside public assets behind an expiring owner-checked route. Guest names carry 128 random bits.
 
 ### Social sign-in

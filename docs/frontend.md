@@ -86,6 +86,22 @@ They are two interfaces to the same application: both share the renderer, the ma
 - Only a signed-in owner can migrate old unscoped `do-*`/`undo-*` history. Guests never adopt it.
 - When storage is full, the oldest undo entries are dropped first. If storage is unavailable, state is kept in memory.
 
+## Saving to My Maps
+
+A person's map titles are unique, ignoring case and accents. `POST /usermap` never replaces a map silently:
+
+- `save[mid]` is the map open in the editor. While its title is unchanged, the save updates it in place and its share link shows the new version. This is also how to change a title's capitals.
+- Any other save creates a new map: a new title, no `save[mid]`, or a map that has since been deleted.
+- If another map has the title, the server answers 409 and saves nothing. Both editors then ask "Replace the saved map?" and send `save[replace]=1` only after a yes. The replaced map keeps its id and share link.
+- Settings files imported in My Maps always create a map, so a title already in use is refused.
+
+`save[mid]` and `save[replace]` are request fields, never part of the map document.
+
+An editor must never decide which map is open from its title, because two documents can share one. Both editors forget the open map on New, on opening a settings file and on undo past any of those, and ignore a save's answer if another document was started meanwhile:
+
+- Classic keeps it in memory (`vars.openedMap`, `vars.documentStart`), so it asks once after a page reload.
+- Beta marks each document with `line` (`store.ts`) and remembers the open map across reloads only while the browser copy is exactly the one it wrote (`copyMark` in `persist.ts`). Work in the classic editor changes that copy, so Beta then asks once.
+
 ## Importing
 
 Both editors accept CSV, TSV, WKT, GeoJSON, KML, GeoRSS or a settings file without saving anything. Files are limited to 5 MiB (2 MB for settings) and the browser's MIME type is ignored. Under automatic text decoding (the default in both editors; Classic also keeps explicit encoding options), UTF-16 BOM, UTF-8 and Windows-1252 spreadsheets are decoded and parsed locally when tabular, and structured formats upload to `POST /import`. Imported point and drawing groups merge into matching layer titles with distinct default colours for new groups, while settings files replace the document only after a valid response. The My Maps importer is separate and saves the map privately. Server-side rules are in [import-export.md](import-export.md).

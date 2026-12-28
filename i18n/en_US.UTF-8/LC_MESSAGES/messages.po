@@ -1302,3 +1302,15 @@ msgstr ""
 
 msgid "Bug fixes: Exact country and multi-part region shading, Unicode characters and lowercase hemispheres in coordinates and legends, full views in Australia Lambert and World Robinson, biodiversity hotspots in Lambert maps, and visible default styles for imported drawings."
 msgstr ""
+
+msgid "Replace it"
+msgstr ""
+
+msgid "Replace the saved map?"
+msgstr ""
+
+msgid "You already have a map called"
+msgstr ""
+
+msgid "Saving this one will replace it. To keep both, give this map another title."
+msgstr ""

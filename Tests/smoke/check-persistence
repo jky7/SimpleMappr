@@ -22,8 +22,30 @@ class Client:
 owner=Client();guest=Client();owner.login()
 form={'save[title]':'Montréal 😀 HTTP fixture','coords[0][title]':'Café','coords[0][data]':'43.6532,-79.3832\n45.5019,-73.5674','coords[0][color]':'210 30 35','coords[0][shape]':'circle','coords[0][size]':'14','layers[countries]':'on','layers[lakesOutline]':'on','layers[lakes]':'on','projection':'epsg:4326','projection_map':'epsg:4326','origin_map':'0','origin':'0','bbox_map':'-180,-90,180,90','width':'900','height':'450','output':'png'}
 status,body,_=owner.request('/usermap',form);assert status==403,(status,body)
-status,body,_=owner.request('/usermap',form,csrf=True);assert status==200,(status,body);mid=json.loads(body)['mid']
+# Replace what an earlier run on this deployment left behind.
+status,body,_=owner.request('/usermap',dict(form,**{'save[replace]':'1'}),csrf=True);assert status==200,(status,body);mid=json.loads(body)['mid']
 status,body,_=owner.request(f'/usermap/{mid}.json');assert status==200,(status,body);document=json.loads(body)['map'];assert document['save']['title']==form['save[title]'];assert document['layers']['lakesOutline']=='on';assert document['origin_map']=='0';assert document['coords'][0]['data']==form['coords[0][data]']
+def saved(identifier):
+ status,body,_=owner.request(f'/usermap/{identifier}.json');assert status==200,(status,body);return json.loads(body)['map']
+def save(expected,**fields):
+ changed=dict(form)
+ for key,value in fields.items(): changed[{'data':'coords[0][data]'}.get(key,f'save[{key}]')]=str(value)
+ status,body,_=owner.request('/usermap',changed,csrf=True);assert status==expected,(status,body);return json.loads(body)
+title=form['save[title]'];variant='MONTREAL 😀 http FIXTURE'
+save(409);save(409,title=variant,data='10,10');save(409,title=variant,replace='yes')
+assert saved(mid)==document,'A new map replaced another one with the same title'
+assert save(200,title=variant,data='10,10',mid=mid)['mid']==mid
+resaved=saved(mid);assert resaved['coords'][0]['data']=='10,10' and resaved['save']=={'title':variant},resaved
+assert save(200,title=variant,data='10,10',mid=mid)['mid']==mid,'An unchanged re-save failed'
+copy=save(200,title=title+' copy',mid=mid)['mid'];assert copy!=mid
+assert saved(mid)==resaved,'Save under a new title changed the open map'
+save(409,mid=copy);assert saved(mid)==resaved
+assert owner.request(f'/usermap/{copy}',method='DELETE',csrf=True)[0]==200
+recreated=save(200,title=title+' copy',mid=copy)['mid'];assert recreated!=copy,'A map deleted elsewhere could not be saved again'
+assert owner.request(f'/usermap/{recreated}',method='DELETE',csrf=True)[0]==200
+bee=save(200,title='Sites 🐝',replace=1)['mid'];before=saved(bee);save(409,title='Sites 🦋',mid=bee,data='1,1')
+assert saved(bee)==before,'Titles that differ by an emoji were treated as the same';assert owner.request(f'/usermap/{bee}',method='DELETE',csrf=True)[0]==200
+assert save(200,replace=1)['mid']==mid;assert saved(mid)==document,'Replacing did not keep the map id or update the title'
 for path in [f'/usermap/{mid}.json',f'/map/{mid}.png',f'/map/{mid}.json',f'/usermap/{mid}/settings.json']:
  assert guest.request(path)[0] in [403,404],path
 status,body,_=owner.request(f'/map/{mid}.png');assert status==200 and body.startswith(b'\x89PNG'),(status,body[:200])
@@ -31,19 +53,25 @@ status,body,_=owner.request('/application.json',form);assert status==200,(status
 assert owner.request(preview)[0]==200
 assert guest.request(preview)[0]==404
 status,body,_=owner.request('/share',{'mid':str(mid)},csrf=True);assert status==200,(status,body);share=json.loads(body)
+assert save(200,mid=mid)['share_url']==share['url'],'Re-saving lost the share link'
 assert guest.request(share['url'])[0]==200
 assert guest.request(share['url']+'.png')[1].startswith(b'\x89PNG')
 status,body,_=owner.request('/share/'+str(share['sid']),method='DELETE',csrf=True);assert status==200,(status,body)
 assert guest.request(share['url'])[0]==404
 assert guest.request(share['url']+'.png')[0]==404
 status,body,_=owner.request(f'/usermap/{mid}/settings.json');assert status==200;assert json.loads(body)==document
-status,body,_=owner.request('/usermap/import',{'settings':body.decode()},csrf=True);assert status==200,(status,body);assert json.loads(body)['mid']==mid
+status,_,_=owner.request('/usermap/import',{'settings':body.decode()},csrf=True);assert status==409,status;assert saved(mid)==document,'An import replaced a map'
+smuggled=json.loads(body);smuggled['save'].update(mid=mid,replace='1')
+assert owner.request('/usermap/import',{'settings':json.dumps(smuggled)},csrf=True)[0]!=200;assert saved(mid)==document,'A settings file replaced a map'
+renamed=json.loads(body);renamed['save']['title']+=' imported'
+status,body,_=owner.request('/usermap/import',{'settings':json.dumps(renamed)},csrf=True);assert status==200,(status,body);imported=json.loads(body)['mid'];assert imported!=mid and saved(imported)==renamed
+assert owner.request(f'/usermap/{imported}',method='DELETE',csrf=True)[0]==200
 status,body,_=owner.request('/usermap/import',{'settings':'{"type":"FeatureCollection","features":[]}'},csrf=True);assert status in [400,422]
 for invalid in [{'projection':'invalid'},{'width':'999999'}]:
  bad=dict(document);bad.update(invalid);bad['save']={'title':form['save[title]']}
  status,body,_=owner.request('/usermap/import',{'settings':json.dumps(bad)},csrf=True);assert status in [400,422],(status,body)
  status,body,_=owner.request(f'/usermap/{mid}.json');assert json.loads(body)['map']==document, 'Invalid import changed saved bytes'
 status,body,_=guest.request('/application.json',form);assert status==200,(status,body);assert re.match(r'^/public/tmp/preview-[a-f0-9]{32}\.png$',json.loads(body)['mapOutputImage'])
-print('PASS: owner login; CSRF; Unicode/title/multiline/layers/origin save-load; guest isolation; owner-only previews; private PNG; settings import/export; token sharing and revocation; random guest cache.')
+print('PASS: owner login; CSRF; Unicode/title/multiline/layers/origin save-load; title collisions refused, re-save in place, replace on request; guest isolation; owner-only previews; private PNG; settings import/export; token sharing and revocation; random guest cache.')
 if os.environ.get('SIMPLEMAPPR_TEST_RECEIPT'):
  json.dump({'mid':mid,'preview':preview,'status':'PASS'},open(os.environ['SIMPLEMAPPR_TEST_RECEIPT'],'w'))

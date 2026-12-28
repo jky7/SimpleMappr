@@ -54,6 +54,8 @@ var SimpleMappr = (function($, window, document) {
       newWKTCount        : 0,
       zoom               : true,
       renderRequest      : null,
+      openedMap          : null,
+      documentStart      : 0,
       renderSequence     : 0,
       editVersion        : 0,
       renderedMap        : null,
@@ -433,6 +435,7 @@ var SimpleMappr = (function($, window, document) {
       $('#gridspace').prop("checked", true);
       $('#mapTitle').html('');
       $('#m-mapSaveTitle').val('');
+      this.startDocument(null);
       $('#file-name').val('');
       $('#actionsBar').find('a.toolsEmbed').css({display:'none'});
       $('#border_thickness').val(1.25);
@@ -775,6 +778,7 @@ var SimpleMappr = (function($, window, document) {
         window.SimpleMapprStorage.deleteKey(curr_key);
         window.SimpleMapprStorage.set("un" + curr_key, curr_data);
         window.SimpleMapprStorage.current(prev_data);
+        self.crossDocuments(prev_key);
         self.toggleRedo(true);
         self.toggleUndo(index.length > 2);
       }
@@ -786,7 +790,8 @@ var SimpleMappr = (function($, window, document) {
       var self           = this,
           undo_index     = this.storageType("undo"),
           undo_key       = "",
-          undo_data      = {};
+          undo_data      = {},
+          curr_key       = this.storageType("do").pop();
 
       if(undo_index.length === 0) { return; }
 
@@ -796,6 +801,7 @@ var SimpleMappr = (function($, window, document) {
       function commitHistory() {
         window.SimpleMapprStorage.deleteKey(undo_key);
         window.SimpleMapprStorage.set(undo_key.substring(2), undo_data);
+        self.crossDocuments(curr_key);
         self.toggleUndo(true);
         self.toggleRedo(undo_index.length > 0);
       }
@@ -1661,6 +1667,7 @@ var SimpleMappr = (function($, window, document) {
           self.hideSpinner();
           if(data.status === 'ok') {
             self.loadInputs(data);
+            self.startDocument(id);
             self.restorePreviewWidth(data.map && data.map.width, data.map && data.map.height);
             try { window.localStorage.removeItem('simplemappr.canvas.screen'); } catch (error) {}
             self.showMap(data);
@@ -1969,7 +1976,6 @@ var SimpleMappr = (function($, window, document) {
 
     mapSave: function() {
       var missingTitle = false,
-          pattern      = /[?*:;{}\\ "'\/@#!%\^()<>.]+/g,
           map_title    = $('#m-mapSaveTitle'),
           self         = this;
 
@@ -2005,22 +2011,7 @@ var SimpleMappr = (function($, window, document) {
 
                 if(self.vars.jcropAPI === undefined) { $('#bbox_rubberband').val(''); }
 
-                $.ajax({
-                  type        : 'POST',
-                  url         : self.settings.baseUrl + '/usermap/',
-                  data        : $("#form-mapper").serialize(),
-                  dataType    : 'json',
-                  timeout     : 30000,
-                  error       : function(xhr) { self.hideSpinner(); self.showErrorMessage((xhr.responseJSON && xhr.responseJSON.error) || $('#mapper-loading-error-message').text()); },
-                  success     : function(data) {
-                    $('#mapTitle').text(map_title.val());
-                    $('#file-name').val(map_title.val().replace(pattern, "_"));
-                    self.activateEmbed(data.mid, data.share_url);
-                    self.loadMapList();
-                    self.hideSpinner();
-
-                  }
-                });
+                self.saveMap($("#form-mapper").serialize(), map_title.val(), false);
 
                 $(this).dialog("destroy");
               }
@@ -2033,6 +2024,80 @@ var SimpleMappr = (function($, window, document) {
             $(this).dialog("destroy");
           }
         }]
+      });
+    },
+
+    // A different document is in the editor from now on. mid is the saved map it came from, if any.
+    startDocument: function(mid) {
+      this.vars.documentStart = Math.max(Date.now(), this.vars.documentStart + 1);
+      this.vars.openedMap = mid;
+    },
+
+    // Undo to, or redo from, an entry older than New, Open or a settings file may reach another document, which must not update the open map.
+    crossDocuments: function(key) {
+      if (key && Number(key.slice(3)) < this.vars.documentStart) { this.startDocument(null); }
+    },
+
+    // Same rule as Beta: only the open map is updated under its own title. Any other map with this title needs a yes first.
+    saveMap: function(form, title, replace) {
+      var pattern = /[?*:;{}\\ "'\/@#!%\^()<>.]+/g,
+          self    = this,
+          started = self.vars.documentStart,
+          extra   = {};
+
+      if (self.vars.openedMap) { extra['save[mid]'] = self.vars.openedMap; }
+      if (replace) { extra['save[replace]'] = 1; }
+      self.showSpinner();
+      $.ajax({
+        type     : 'POST',
+        url      : self.settings.baseUrl + '/usermap/',
+        data     : form + ($.isEmptyObject(extra) ? '' : '&' + $.param(extra)),
+        dataType : 'json',
+        timeout  : 30000,
+        error    : function(xhr) {
+          self.hideSpinner();
+          if (xhr.status === 409) { self.confirmReplace(form, title); return; }
+          self.showErrorMessage((xhr.responseJSON && xhr.responseJSON.error) || $('#mapper-saving-error-message').text());
+        },
+        success  : function(data) {
+          self.loadMapList();
+          self.hideSpinner();
+          if (started !== self.vars.documentStart) { return; } // Another map was started or opened meanwhile.
+          self.vars.openedMap = data.mid;
+          $('#mapTitle').text(title);
+          $('#file-name').val(title.replace(pattern, "_"));
+          self.activateEmbed(data.mid, data.share_url);
+        }
+      });
+    },
+
+    confirmReplace: function(form, title) {
+      var self = this;
+
+      $('#mapper-message-replace').find('span').text(title).end().dialog({
+        height        : '250',
+        width         : '500',
+        classes       : { 'ui-dialog': 'ui-corner-all ui-dialog-title-mapper-message-replace' },
+        modal         : true,
+        closeOnEscape : true,
+        draggable     : true,
+        resizable     : false,
+        buttons       : [
+          {
+            "text"  : $('#button-titles').find('span.replace').text(),
+            "class" : "negative ui-button-text-only",
+            "click" : function() {
+              $(this).dialog("destroy");
+              self.saveMap(form, title, true);
+            }
+          },
+          {
+            "text"  : $('#button-titles').find('span.cancel').text(),
+            "class" : "ui-button-cancel ui-button-text-only",
+            "click" : function() {
+              $(this).dialog("destroy");
+            }
+          }]
       });
     },
 
@@ -2713,6 +2778,7 @@ var SimpleMappr = (function($, window, document) {
       var self = this, names = this.storageType('do-'), saved = window.SimpleMapprStorage.current() || (names.length ? window.SimpleMapprStorage.get(names[names.length - 1]) : null);
       if (!self.vars.storageInitialized) {
         self.vars.storageInitialized = true;
+        self.startDocument(null);
         if (saved) {
           // Migrate legacy full-screen dimensions saved by Beta before full screen was separated from document size.
           try {
@@ -2848,6 +2914,7 @@ var SimpleMappr = (function($, window, document) {
             doc = window.SimpleMapprDocument.normalize(doc, self.settings.maxTextareaCount);
             self.loadInputs({map: doc});
             if (response.document) {
+              self.startDocument(null);
               self.restorePreviewWidth(doc.width, doc.height);
               try { window.localStorage.removeItem('simplemappr.canvas.screen'); } catch (error) {}
             }

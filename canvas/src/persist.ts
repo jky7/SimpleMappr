@@ -1,7 +1,7 @@
 import '../../public/javascript/map-document.js';
 import '../../public/javascript/editor-storage.js';
 import { config } from './config';
-import { act, useStore, windowSize } from './store';
+import { act, newLine, useStore, windowSize } from './store';
 import { fromMap, toMap } from './document';
 import type { Doc } from './types';
 
@@ -42,6 +42,8 @@ function applyStoredScreen(doc: Doc, past: Doc[], future: Doc[]) {
   const saved = readScreen();
   const room = typeof window !== 'undefined' && window.innerWidth > 0 && window.innerHeight > 0
     ? windowSize({ w: window.innerWidth, h: window.innerHeight }) : null;
+  // History does not record where one document ends and the next begins, so each restored entry counts as its own.
+  doc = newLine(doc); past = past.map(newLine); future = future.map(newLine);
   if (!saved || !room) return { doc, past, future };
   const matchesNew = typeof saved !== 'string' && doc.width === saved.w && doc.height === saved.h;
   const matchesLegacy = typeof saved === 'string' && `${doc.width}x${doc.height}` === saved;
@@ -54,20 +56,28 @@ function applyStoredScreen(doc: Doc, past: Doc[], future: Doc[]) {
 
 const screenValue = (d: Doc) => d.full ? JSON.stringify({ w: d.full.width, h: d.full.height }) : '';
 
+/** Identifies the browser copy. The link to a saved map holds only for the copy Beta wrote with it, as the classic editor may have started another map since. */
+function copyMark(): string {
+  const text = JSON.stringify(window.SimpleMapprStorage.current()); let a = 0, b = 0x9e3779b9;
+  for (let i = 0; i < text.length; i++) { const c = text.charCodeAt(i); a = Math.imul(a ^ c, 0x01000193); b = Math.imul(b ^ c, 0x5bd1e995) ^ (b >>> 13); }
+  return `${text.length}.${a >>> 0}.${b >>> 0}`;
+}
+
 let timer = 0, changed = false, touched = false;
 /** Writes the browser copy, unless nothing changed here: another tab may have written a newer one since. */
 export function keep() {
   clearTimeout(timer); if (!changed) return; changed = false;
-  const s = act();
+  const s = act(); let stored = false;
   try {
     window.SimpleMapprStorage.saveTimeline(
       s.past.slice(-19).map(d => toMap(sharedDoc(d))),
       toMap(sharedDoc(s.doc)),
       s.future.slice(0, 19).map(d => toMap(sharedDoc(d))),
     );
+    stored = true;
   } catch { /* too large, or storage is off: the map stays in memory */ }
   try { localStorage.setItem(SCREEN, screenValue(s.doc)); } catch { /* storage is off */ }
-  try { s.saved ? localStorage.setItem(LINK, JSON.stringify({ ...s.saved, text: s.savedText.length < 2e5 ? s.savedText : '' })) : localStorage.removeItem(LINK); } catch { /* storage is off */ }
+  try { s.saved && stored ? localStorage.setItem(LINK, JSON.stringify({ ...s.saved, copy: copyMark(), text: s.savedText.length < 2e5 ? s.savedText : '' })) : localStorage.removeItem(LINK); } catch { /* storage is off */ }
 }
 /** A guest who signs in to save keeps the map they were working on. Coming back without signing in drops it, as it may be out of date by the next time. */
 export function handOff() {
@@ -94,7 +104,7 @@ function restore(): boolean {
   useStore.setState(state);
   try {
     const link = JSON.parse(localStorage.getItem(LINK) || 'null');
-    if (config.user && link && Number.isInteger(link.mid) && link.title === doc.title.trim()) useStore.setState({ saved: { mid: link.mid, title: link.title, share: link.share ?? null }, savedText: link.text || '' });
+    if (config.user && link && Number.isInteger(link.mid) && link.copy === copyMark()) useStore.setState({ saved: { mid: link.mid, title: link.title, share: link.share ?? null }, savedText: link.text || '' });
   } catch { /* no link */ }
   return true;
 }
